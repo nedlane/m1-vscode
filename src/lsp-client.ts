@@ -416,6 +416,15 @@ async function startClient(
     active &&
     (!scoped ||
       (uri.scheme === "file" && owningRoot(roots, uri.fsPath) === root));
+  // A project rescan can retire this client while a format request is in flight.
+  const formatOwned = async (
+    uri: vscode.Uri,
+    request: () => vscode.ProviderResult<vscode.TextEdit[]>,
+  ) => {
+    if (!owns(uri)) return undefined;
+    const edits = await request();
+    return owns(uri) ? edits : undefined;
+  };
   // Config discovery may use a shared ancestor file outside this root.
   const observes = (uri: vscode.Uri) =>
     active &&
@@ -507,6 +516,43 @@ async function startClient(
       async provideWorkspaceSymbols(query, token, next) {
         const symbols = await next(query, token);
         return symbols?.filter((symbol) => owns(symbol.location.uri));
+      },
+      provideDocumentFormattingEdits(document, options, token, next) {
+        return formatOwned(document.uri, () => next(document, options, token));
+      },
+      provideDocumentRangeFormattingEdits(
+        document,
+        range,
+        options,
+        token,
+        next,
+      ) {
+        return formatOwned(document.uri, () =>
+          next(document, range, options, token),
+        );
+      },
+      provideDocumentRangesFormattingEdits(
+        document,
+        ranges,
+        options,
+        token,
+        next,
+      ) {
+        return formatOwned(document.uri, () =>
+          next(document, ranges, options, token),
+        );
+      },
+      provideOnTypeFormattingEdits(
+        document,
+        position,
+        ch,
+        options,
+        token,
+        next,
+      ) {
+        return formatOwned(document.uri, () =>
+          next(document, position, ch, options, token),
+        );
       },
       async provideRenameEdits(document, position, newName, token, next) {
         if (!active) return undefined;

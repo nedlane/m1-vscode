@@ -295,6 +295,31 @@ try {
     { registrations: [{ registerOptions: {} }] },
     async () => {},
   );
+  const staleFormats = [];
+  for (const [method, args] of [
+    ["provideDocumentFormattingEdits", []],
+    ["provideDocumentRangeFormattingEdits", [{}]],
+    ["provideDocumentRangesFormattingEdits", [[{}]]],
+    ["provideOnTypeFormattingEdits", [{}, ";"]],
+  ]) {
+    const format = (uri, next) =>
+      p.options.middleware[method]({ uri }, ...args, {}, {}, next);
+    assert.deepEqual(await format(own, () => ["current"]), ["current"]);
+    assert.equal(await format(nested, () => assert.fail(method)), undefined);
+    let finish;
+    const request = format(
+      own,
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    staleFormats.push(async () => {
+      finish(["stale"]);
+      assert.equal(await request, undefined, method);
+      assert.equal(await format(own, () => assert.fail(method)), undefined);
+    });
+  }
   let finishSymbols, finishRename, finishFileRename;
   const staleSymbols = p.options.middleware.provideWorkspaceSymbols(
     "",
@@ -357,6 +382,7 @@ try {
     2,
     "single-root untitled behavior retained",
   );
+  for (const check of staleFormats) await check();
   finishSymbols([{ location: { uri: own } }]);
   finishRename({ changes: "stale" });
   finishFileRename({ changes: "stale" });
