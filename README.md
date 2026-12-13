@@ -18,6 +18,11 @@ it:
 code --install-extension m1-vscode-<platform>.vsix
 ```
 
+Updates use the same installation step: download the latest VSIX and install
+it again. The extension is distributed through GitHub Releases; Marketplace
+and Open VSX publishing are not configured, so this installation does not
+automatically update the extension.
+
 The per-platform VSIXes bundle the matching `m1-lsp` and `m1-project`
 binaries — end users need nothing extra and no network. (Intel macOS and
 other uncovered platforms: see below.)
@@ -55,8 +60,11 @@ The extension resolves `m1-lsp` in this order:
 2. the binary bundled in the extension's `server/` directory,
 3. `m1-lsp` on your `PATH`.
 
-A daily workflow proposes a reviewed pull request for new tool releases.
-After that update is merged, the release workflows publish the extension.
+A daily workflow checks all four bundled tools for newer stable releases.
+It opens a toolchain-pin PR after all supported platform assets and their
+checksums are available. That PR needs review and approval. Merging it tags
+a new extension version and publishes the platform VSIXes to GitHub
+Releases. Until it is merged, the extension keeps its existing tool pins.
 
 With multiple projects, a custom server must inherit the client's document
 selector. Explicit server selectors are rejected because they can overlap
@@ -95,6 +103,7 @@ binary. All features then work identically to the bundled builds.
 | `m1.format.braceStyle`           | `"allman"` | Formatter: opening-brace placement (the manual mandates Allman).                            |
 | `m1.format.continuationIndent`   | `1`        | Formatter: extra indent levels for wrapped continuation lines.                              |
 | `m1.format.alignAssignments`     | `false`    | Formatter: align the `=` of contiguous simple assignments (opt-in).                         |
+| `m1.format.alignConditions`      | `false`    | Formatter: align comparisons and logical operators across wrapped conditions (opt-in).      |
 | `m1.format.reflowComments`       | `false`    | Formatter: split over-width `//` comment lines (opt-in).                                    |
 | `m1.diagnostics.ignore`          | `[]`       | Disable diagnostics by code, any tool (lint `L*`, type `T*`).                               |
 | `m1.diagnostics.select`          | `[]`       | If non-empty, run ONLY these codes.                                                         |
