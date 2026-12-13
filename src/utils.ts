@@ -6,6 +6,15 @@ import * as vscode from "vscode";
 /** The filename that marks the root of an M1 project. */
 export const PROJECT_MARKER = "Project.m1prj";
 
+function isProjectFile(file: string): boolean {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    // Keep looking up the tree if this directory is inaccessible.
+    return false;
+  }
+}
+
 /**
  * Walk up from `startDir` looking for a directory that contains `Project.m1prj`,
  * matching m1-lsp's own ancestor-only project discovery. Returns the directory
@@ -15,7 +24,7 @@ export const PROJECT_MARKER = "Project.m1prj";
 export function walkUpToProject(startDir: string): string | undefined {
   let dir = startDir;
   for (;;) {
-    if (fs.existsSync(path.join(dir, PROJECT_MARKER))) {
+    if (isProjectFile(path.join(dir, PROJECT_MARKER))) {
       return dir;
     }
     const parent = path.dirname(dir);
@@ -60,7 +69,7 @@ export async function findProjectDir(
     "**/node_modules/**",
     1,
   );
-  if (found.length > 0) {
+  if (found.length > 0 && isProjectFile(found[0].fsPath)) {
     return vscode.Uri.file(path.dirname(found[0].fsPath));
   }
 
@@ -70,7 +79,11 @@ export async function findProjectDir(
 /** Expand a leading `~` and `${workspaceFolder}` in a configured path. */
 export function expand(p: string): string {
   let out = p;
-  if (out.startsWith("~")) {
+  if (
+    out === "~" ||
+    out.startsWith("~/") ||
+    (path.sep === "\\" && out.startsWith("~\\"))
+  ) {
     out = path.join(os.homedir(), out.slice(1));
   }
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
