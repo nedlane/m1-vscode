@@ -41,6 +41,9 @@ other uncovered platforms: see below.)
   with no setup.
 - **Multi-root workspaces** — one server per M1 project root, each scoped to
   its own folder.
+- **Simulation controls** let you inspect a scenario or replay log in a
+  script. [Choose a sample](#inspect-a-simulation) to see channel values in
+  hovers and optional inlay hints.
 - **M1 Project explorer** — a tree view of the project's component hierarchy
   with context-menu editing actions.
 - **Project editing** — the full `m1-project` verb set as `M1:` commands
@@ -77,6 +80,56 @@ Intel-Mac VSIX or prebuilt server. Install the server-less
 (`cargo build --release` in its repo), and set `m1.server.path` to the
 binary. All features then work identically to the bundled builds.
 
+## Inspect a simulation
+
+1. Open a project with `Project.m1prj` and save the script you want to inspect.
+   Click **Simulate** in the status bar or run **M1: Start Simulation…**.
+   Choose an M1 scenario (`.toml` or `.json`) or a CSV replay log.
+2. Hover over a channel in the script to see its value and time. Click the
+   tick in the status bar for controls. **M1: Toggle Simulation Inlay Values**
+   shows values beside assignments when VS Code's inlay hints are on.
+3. Run **M1: Stop Simulation** to clear the values for that project. Commands
+   apply to the active project for this window. They leave your settings files
+   untouched, even if two projects share a workspace folder. If the active
+   script's server stops, restart it before using the controls.
+
+The bundled server supports **M1: First Tick** and **M1: Last Tick**. These
+select each channel's first or last recorded sample. A channel that starts
+late can have its first value after tick 0.
+
+For numbered ticks, set `m1.server.path` in **User Settings** to a build of
+`m1-lsp` that advertises `experimental.m1EvalTick`, then run
+**M1: Restart Language Server**. Start Simulation now selects tick 0.
+Use **M1: Go to Tick…** to enter a number. The status bar arrows run
+**M1: Previous Tick** and **M1: Next Tick**. After **First Tick** or
+**Last Tick**, choose a number before stepping. The server doesn't report
+a single index for those selections.
+
+The status bar shows the requested sample. The server leaves channel values
+blank before their first write or past the end of the trace. Numbered ticks
+show channel values only. For expression hovers, save your script and choose
+**First Tick** or **Last Tick**.
+
+To load a scenario each time you open a project, add these settings to its
+VS Code folder settings. Replace the example path with your own.
+
+```json
+{
+  "m1.eval.enabled": true,
+  "m1.eval.scenario": "scenarios/idle.toml",
+  "m1.eval.tick": "first",
+  "m1.eval.inlay_values": true
+}
+```
+
+Use a JSON number such as `2` for a specific tick. If your server only
+supports **First Tick** and **Last Tick**, select either to resume evaluation
+or switch servers.
+
+With no source, `m1-lsp` uses experimental offline defaults. Watch for a
+warning if the server can't use your file. The bundled server falls back to
+offline defaults in that case. The new server leaves values blank.
+
 ## Settings
 
 | Setting                          | Default    | Description                                                                                 |
@@ -86,6 +139,11 @@ binary. All features then work identically to the bundled builds.
 | `m1.lint.path`                   | `""`       | Absolute path to the `m1-lint` binary for the `m1: lint` task (else bundled/PATH).          |
 | `m1.fmt.path`                    | `""`       | Absolute path to the `m1-fmt` binary for the `m1: fmt check` task (else bundled/PATH).      |
 | `m1.trace.server`                | `"off"`    | Trace LSP traffic (`off`/`messages`/`verbose`).                                             |
+| `m1.eval.enabled`                | `false`    | Show simulated values in channel hovers.                                                    |
+| `m1.eval.scenario`               | `""`       | TOML or JSON path relative to the project root or absolute. Overrides the log.              |
+| `m1.eval.log`                    | `""`       | CSV replay log, absolute or relative to the M1 project root.                                |
+| `m1.eval.tick`                   | `"last"`   | `"first"`, `"last"` or a zero-based integer on a compatible server.                         |
+| `m1.eval.inlay_values`           | `false`    | Show simulated channel values inline when evaluation is on.                                 |
 | `m1.lint.maxLineLength`          | `88`       | Lint: maximum line length (L001).                                                           |
 | `m1.lint.maxNestingDepth`        | `4`        | Lint: maximum block nesting depth (L008).                                                   |
 | `m1.lint.maxComplexity`          | `10`       | Lint: maximum cyclomatic complexity (L009).                                                 |
@@ -104,14 +162,15 @@ binary. All features then work identically to the bundled builds.
 | `m1.diagnostics.select`          | `[]`       | If non-empty, run ONLY these codes.                                                         |
 | `m1.diagnostics.ignoreSymbols`   | `[]`       | Suppress a code for one symbol: `CODE:Symbol.Path` entries (e.g. `T050:Root.Engine.Speed`). |
 
-These VS Code settings are the convenient default. For **project-level**
-config shared with teammates (and with the Neovim plugins), commit an
-`m1-tools.toml` to the workspace — it configures the same options and
-overrides the VS Code settings (see the
+The editor supplies `m1.eval.*` settings directly to the server. For shared
+lint, formatting and diagnostic options, commit an `m1-tools.toml` to the
+workspace. Its values override the corresponding VS Code settings (see the
 [m1-tools configuration docs](https://github.com/C-Nucifora/m1-tools#configuration)).
 Generate one via **M1: Generate m1-tools.toml**.
 
 ## Commands
+
+See [Inspect a simulation](#inspect-a-simulation) for simulation commands.
 
 Server / tooling:
 

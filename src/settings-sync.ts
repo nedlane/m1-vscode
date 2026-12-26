@@ -3,9 +3,11 @@
 // notification payload can be unit-tested with a mock client, without standing
 // up an Extension Host. extension.ts wires `onDidChangeConfiguration` to these.
 
+import type { Uri } from "vscode";
+
 /** Minimal shape of the `onDidChangeConfiguration` event we depend on. */
 export interface ConfigChangeLike {
-  affectsConfiguration(section: string): boolean;
+  affectsConfiguration(section: string, scope?: Uri): boolean;
 }
 
 /** The `m1.*` configuration sections whose edits must reach running servers. */
@@ -13,11 +15,12 @@ export const WATCHED_SECTIONS = [
   "m1.lint",
   "m1.format",
   "m1.diagnostics",
+  "m1.eval",
 ] as const;
 
 /** True when a configuration change touches any watched `m1.*` section. */
-export function affectsM1Settings(e: ConfigChangeLike): boolean {
-  return WATCHED_SECTIONS.some((s) => e.affectsConfiguration(s));
+export function affectsM1Settings(e: ConfigChangeLike, scope?: Uri): boolean {
+  return WATCHED_SECTIONS.some((s) => e.affectsConfiguration(s, scope));
 }
 
 /** Minimal shape of an LSP client we notify. */

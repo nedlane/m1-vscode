@@ -121,6 +121,38 @@
         "title": "M1: Show Diagnostic Info"
       },
       {
+        "command": "m1.startSimulation",
+        "title": "M1: Start Simulation…"
+      },
+      {
+        "command": "m1.stopSimulation",
+        "title": "M1: Stop Simulation"
+      },
+      {
+        "command": "m1.goToTick",
+        "title": "M1: Go to Tick…"
+      },
+      {
+        "command": "m1.nextTick",
+        "title": "M1: Next Tick"
+      },
+      {
+        "command": "m1.previousTick",
+        "title": "M1: Previous Tick"
+      },
+      {
+        "command": "m1.firstTick",
+        "title": "M1: First Tick"
+      },
+      {
+        "command": "m1.lastTick",
+        "title": "M1: Last Tick"
+      },
+      {
+        "command": "m1.toggleSimulationInlays",
+        "title": "M1: Toggle Simulation Inlay Values"
+      },
+      {
         "command": "m1.generateConfig",
         "title": "M1: Generate m1-tools.toml"
       },
@@ -423,6 +455,11 @@
       ],
       "editor/context": [
         {
+          "command": "m1.startSimulation",
+          "when": "editorLangId == m1scr",
+          "group": "m1@0"
+        },
+        {
           "command": "m1.restartServer",
           "when": "editorLangId == m1scr",
           "group": "m1@1"
@@ -554,6 +591,49 @@
           ],
           "default": "off",
           "description": "Trace the communication between VS Code and the m1-lsp server."
+        },
+        "m1.eval.enabled": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Show simulated channel values in M1 hovers. Without a scenario or log, m1-lsp uses experimental offline defaults."
+        },
+        "m1.eval.scenario": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to a TOML or JSON scenario, absolute or relative to the M1 project root. Takes precedence over m1.eval.log."
+        },
+        "m1.eval.log": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to a CSV replay log, absolute or relative to the M1 project root. Used when m1.eval.scenario is empty."
+        },
+        "m1.eval.tick": {
+          "scope": "resource",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "first",
+                "last"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "default": "last",
+          "description": "Sample to inspect. Use \"first\", \"last\" or a zero-based integer. Numbered ticks require an m1-lsp build that advertises m1EvalTick."
+        },
+        "m1.eval.inlay_values": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "description": "Show simulated values beside channel assignments when m1.eval.enabled and editor inlay hints are on."
         },
         "m1.lint.maxLineLength": {
           "scope": "resource",
