@@ -16,7 +16,14 @@ import {
 } from "vscode-languageclient/node";
 
 import { pushSettingsToClients } from "./settings-sync";
-import { PROJECT_MARKER, resolveBin, walkUpToProject } from "./utils";
+import {
+  PROJECT_GLOB,
+  PROJECT_MARKER,
+  SCRIPT_GLOB,
+  projectFileIn,
+  resolveBin,
+  walkUpToProject,
+} from "./utils";
 
 const SERVER_BIN = process.platform === "win32" ? "m1-lsp.exe" : "m1-lsp";
 
@@ -70,7 +77,7 @@ export function buildDocumentSelector(
         language: "m1scr",
         // The LSP relative-pattern form: an anchored { baseUri, pattern }, not
         // a bare glob string — see the doc comment above.
-        pattern: { baseUri: rootUri.toString(), pattern: "**/*.m1scr" },
+        pattern: { baseUri: rootUri.toString(), pattern: `**/${SCRIPT_GLOB}` },
       },
     ];
   }
@@ -202,11 +209,12 @@ export async function discoverProjectRoots(): Promise<string[]> {
     }
   }
   const nested = await vscode.workspace.findFiles(
-    `**/${PROJECT_MARKER}`,
+    PROJECT_GLOB,
     "**/node_modules/**",
   );
   for (const f of nested) {
-    roots.add(path.dirname(f.fsPath));
+    const dir = path.dirname(f.fsPath);
+    if (projectFileIn(dir)) roots.add(dir);
   }
   return [...roots].sort();
 }
@@ -214,24 +222,36 @@ export async function discoverProjectRoots(): Promise<string[]> {
 /** Reconcile one anchored client per project and a standalone client only
  * when unowned documents need it. Serialize marker and document events. */
 let reconciling = Promise.resolve();
+let workspaceRoots: string[] | undefined;
 
-export function syncClients(context: vscode.ExtensionContext): Promise<void> {
-  const current = reconciling.then(() => reconcileClients(context));
+export function syncClients(
+  context: vscode.ExtensionContext,
+  source: "workspace" | "documents" = "workspace",
+): Promise<void> {
+  const current = reconciling.then(() => reconcileClients(context, source));
   reconciling = current.catch(() => {});
   return current;
 }
 
 async function reconcileClients(
   context: vscode.ExtensionContext,
+  source: "workspace" | "documents",
 ): Promise<void> {
-  const roots = await discoverProjectRoots();
-
-  const standalone = (vscode.workspace.textDocuments ?? []).filter(
-    (doc) =>
-      doc.languageId === "m1scr" &&
-      (doc.uri.scheme === "untitled" ||
-        (doc.uri.scheme === "file" && !projectRootForFile(doc.uri))),
-  );
+  // Opening a script can introduce a project outside all workspace folders.
+  // Keep that client only while it has open files. Folder and marker events
+  // refresh workspace discovery so tab changes need no full workspace scan.
+  if (source === "workspace" || !workspaceRoots)
+    workspaceRoots = await discoverProjectRoots();
+  const projects = new Set(workspaceRoots);
+  const standalone = [];
+  for (const doc of vscode.workspace.textDocuments ?? []) {
+    if (doc.languageId !== "m1scr") continue;
+    if (doc.uri.scheme !== "file" && doc.uri.scheme !== "untitled") continue;
+    const root = projectRootForFile(doc.uri);
+    if (root) projects.add(root);
+    else standalone.push(doc);
+  }
+  const roots = [...projects].sort();
   const folders = [
     ...new Set(
       standalone
@@ -257,7 +277,7 @@ async function reconcileClients(
           language: "m1scr",
           pattern: {
             baseUri: vscode.Uri.file(folder).toString(),
-            pattern: "*.m1scr",
+            pattern: SCRIPT_GLOB,
           },
         })),
       ]
@@ -347,10 +367,10 @@ async function startClient(
   // events drive a lightweight reload (see reloadProjectClients), not a
   // restart.
   const watchGlobs = [
-    "**/*.m1scr",
-    "**/*.m1prj",
-    "**/*.m1cfg",
-    "**/*.m1dbc",
+    `**/${SCRIPT_GLOB}`,
+    "**/*.[Mm]1[Pp][Rr][Jj]",
+    "**/*.[Mm]1[Cc][Ff][Gg]",
+    "**/*.[Mm]1[Dd][Bb][Cc]",
     "**/m1-tools.toml",
   ];
   const fileEvents = watchGlobs.map((glob) =>
@@ -410,7 +430,7 @@ async function startClient(
           const uri = vscode.Uri.parse(event.uri);
           // Marker creation and removal also change the parent project's
           // script set. An ordinary edit belongs to the nearest root.
-          const marker = path.basename(uri.fsPath) === PROJECT_MARKER;
+          const marker = /^project\.m1prj$/i.test(path.basename(uri.fsPath));
           const inTree = root && uri.fsPath.startsWith(root + path.sep);
           const changedBoundary =
             marker && inTree && event.type !== FileChangeType.Changed;
@@ -611,7 +631,7 @@ export function describeClients(context: vscode.ExtensionContext): string {
       Record<string, unknown> | undefined;
     const cap = (key: string): string =>
       caps ? (caps[key] ? "true" : "false") : "(server not started)";
-    const projectFile = root ? path.join(root, PROJECT_MARKER) : undefined;
+    const projectFile = root ? projectFileIn(root) : undefined;
     lines.push(
       `Project root:       ${root ?? "(none — project-less mode)"}`,
       `  status:                     ${stateName(client.state)}`,

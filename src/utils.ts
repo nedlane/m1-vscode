@@ -5,6 +5,34 @@ import * as vscode from "vscode";
 
 /** The filename that marks the root of an M1 project. */
 export const PROJECT_MARKER = "Project.m1prj";
+export const PROJECT_GLOB = "**/[Pp][Rr][Oo][Jj][Ee][Cc][Tt].[Mm]1[Pp][Rr][Jj]";
+export const SCRIPT_GLOB = "*.[Mm]1[Ss][Cc][Rr]";
+
+function regularFile(filename: string) {
+  try {
+    return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Keep the spelling on disk for server requests and Git paths. */
+export function projectFileIn(dir: string): string | undefined {
+  try {
+    const names = fs
+      .readdirSync(dir)
+      .filter(
+        (name) =>
+          /^project\.m1prj$/i.test(name) && regularFile(path.join(dir, name)),
+      );
+    const name = names.includes(PROJECT_MARKER)
+      ? PROJECT_MARKER
+      : names.sort()[0];
+    return name && path.join(dir, name);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Walk up from `startDir` looking for a directory that contains `Project.m1prj`,
@@ -15,7 +43,10 @@ export const PROJECT_MARKER = "Project.m1prj";
 export function walkUpToProject(startDir: string): string | undefined {
   let dir = startDir;
   for (;;) {
-    if (fs.existsSync(path.join(dir, PROJECT_MARKER))) {
+    // Most projects use the canonical spelling. Avoid a directory listing
+    // on the language client's per-document request path when it exists.
+    const canonical = path.join(dir, PROJECT_MARKER);
+    if (regularFile(canonical) || projectFileIn(dir)) {
       return dir;
     }
     const parent = path.dirname(dir);
@@ -56,7 +87,7 @@ export async function findProjectDir(
 
   // Nested project: search the workspace for a Project.m1prj below the open folder.
   const found = await vscode.workspace.findFiles(
-    `**/${PROJECT_MARKER}`,
+    PROJECT_GLOB,
     "**/node_modules/**",
     1,
   );

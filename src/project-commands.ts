@@ -10,7 +10,7 @@ import {
   discoverProjectRoots,
   projectRootForFile,
 } from "./lsp-client";
-import { PROJECT_MARKER, resolveBin } from "./utils";
+import { projectFileIn, resolveBin } from "./utils";
 
 const execFileAsync = promisify(execFile);
 
@@ -54,10 +54,10 @@ export async function activeProjectFile(): Promise<string | undefined> {
   const active = vscode.window.activeTextEditor?.document.uri;
   if (active) {
     const root = projectRootForFile(active);
-    return root ? path.join(root, PROJECT_MARKER) : undefined;
+    return root ? projectFileIn(root) : undefined;
   }
   const roots = await discoverProjectRoots();
-  return roots.length === 1 ? path.join(roots[0], PROJECT_MARKER) : undefined;
+  return roots.length === 1 ? projectFileIn(roots[0]) : undefined;
 }
 
 /** Run an m1-project subcommand against `projectFile`; resolves on success. */

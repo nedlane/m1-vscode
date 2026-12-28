@@ -5,6 +5,7 @@
 import * as vscode from "vscode";
 
 import { ComponentEntry, listComponents } from "./project-commands";
+import { PROJECT_GLOB } from "./utils";
 
 class ComponentNode extends vscode.TreeItem {
   constructor(
@@ -157,7 +158,7 @@ export function registerProjectTree(
   onProjectsChanged: () => void,
 ): void {
   const provider = new ProjectTreeProvider(context);
-  const watcher = vscode.workspace.createFileSystemWatcher("**/Project.m1prj");
+  const watcher = vscode.workspace.createFileSystemWatcher(PROJECT_GLOB);
   const refresh = () => provider.refresh();
   const projectsChanged = () => {
     refresh();

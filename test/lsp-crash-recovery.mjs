@@ -119,14 +119,14 @@ try {
     asAbsolutePath: () => bundled,
   };
   lsp.initLspClient(output(), () => ({}));
-  await lsp.syncClients(context);
-  assert.equal(created.length, 2);
-  const crashed = lsp.clients.get(roots[0]);
   const child = path.join(roots[0], "child");
   for (const root of [...roots, child]) {
     fs.mkdirSync(root, { recursive: true });
     fs.writeFileSync(path.join(root, "Project.m1prj"), "<Project/>");
   }
+  await lsp.syncClients(context);
+  assert.equal(created.length, 2);
+  const crashed = lsp.clients.get(roots[0]);
   const middleware = crashed.client.options.middleware;
   const nested = { uri: uri(path.join(child, "Fan.m1scr")) };
   const owned = { uri: uri(path.join(roots[0], "Fan.m1scr")) };
@@ -200,7 +200,7 @@ try {
   assert.ok(standalone);
   assert.deepEqual(standalone.documentSelector[1].pattern, {
     baseUri: uri(work).toString(),
-    pattern: "*.m1scr",
+    pattern: "*.[Mm]1[Ss][Cc][Rr]",
   });
   assert.equal(
     standalone.client.options.middleware.provideHover(
@@ -222,6 +222,39 @@ try {
   assert.equal(parent.client.stops, 1);
   assert.ok(lsp.clients.has(child));
   assert.equal(healthy.client.stops, 0);
+  const outside = path.join(work, "external");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "PROJECT.M1PRJ"), "<Project/>");
+  const docs = ["First.m1scr", "Second.m1scr"].map((name) => ({
+    languageId: "m1scr",
+    uri: uri(path.join(outside, name)),
+  }));
+  vscode.workspace.textDocuments = docs;
+  await lsp.syncClients(context, "documents");
+  const external = lsp.clients.get(outside);
+  assert.ok(external);
+  let owners = 0;
+  for (const managed of lsp.clients.values())
+    await managed.client.options.middleware.didOpen(docs[0], () => owners++);
+  assert.equal(owners, 1);
+  vscode.workspace.textDocuments = docs.slice(1);
+  await lsp.syncClients(context, "documents");
+  assert.equal(external.client.stops, 0);
+  vscode.workspace.textDocuments = [];
+  await lsp.syncClients(context, "documents");
+  assert.equal(external.client.stops, 1);
+  assert.equal(healthy.client.stops, 0);
+  vscode.workspace.findFiles = async () => [];
+  vscode.workspace.textDocuments = docs;
+  await lsp.syncClients(context);
+  assert.deepEqual([...lsp.clients.keys()], [outside]);
+  let opened = false;
+  await lsp.clients
+    .get(outside)
+    .client.options.middleware.didOpen(docs[0], () => {
+      opened = true;
+    });
+  assert.ok(opened, "a file-only window owns the script through its project");
   await lsp.stopAllClients();
   assert.equal(
     notifications.length,
