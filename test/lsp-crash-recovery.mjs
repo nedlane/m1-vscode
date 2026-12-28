@@ -188,6 +188,40 @@ try {
     [],
     "crash recovery must not invoke a global restart",
   );
+  // Standalone scripts still need local language features beside a project.
+  // A nonrecursive selector prevents the new client claiming project files.
+  const loose = {
+    languageId: "m1scr",
+    uri: uri(path.join(work, "Loose.m1scr")),
+  };
+  vscode.workspace.textDocuments = [loose];
+  await lsp.syncClients(context);
+  const standalone = [...lsp.clients.values()].find((c) => !c.root);
+  assert.ok(standalone);
+  assert.deepEqual(standalone.documentSelector[1].pattern, {
+    baseUri: uri(work).toString(),
+    pattern: "*.m1scr",
+  });
+  assert.equal(
+    standalone.client.options.middleware.provideHover(
+      loose,
+      {},
+      {},
+      () => "local",
+    ),
+    "local",
+  );
+  await standalone.client.options.middleware.didOpen(owned, unexpected);
+  assert.equal(healthy.client.stops, 0);
+  vscode.workspace.textDocuments = [];
+  await lsp.syncClients(context);
+  assert.equal(standalone.client.stops, 1);
+  const parent = lsp.clients.get(roots[0]);
+  roots.push(child);
+  await lsp.syncClients(context);
+  assert.equal(parent.client.stops, 1);
+  assert.ok(lsp.clients.has(child));
+  assert.equal(healthy.client.stops, 0);
   await lsp.stopAllClients();
   assert.equal(
     notifications.length,

@@ -56,8 +56,8 @@ export interface ManagedClient {
  * `{ baseUri, pattern }` filter back into a real `vscode.RelativePattern`
  * (anchored to `baseUri`) when it registers the providers.
  *
- * The single / project-less client claims every `.m1scr` (including files
- * outside any root and untitled buffers).
+ * Without a project, the standalone client can serve every script. Alongside
+ * project servers, its selector covers just the open standalone folders.
  */
 export function buildDocumentSelector(
   rootUri: vscode.Uri | undefined,
@@ -81,11 +81,11 @@ export function buildDocumentSelector(
 }
 
 // Each project root gets its own client + server, keyed by the root's fsPath.
-// The project-less / single-root fast path uses the SINGLE sentinel key so it is
-// torn down cleanly when the workspace gains a second project.
-const SINGLE = " single";
+// Standalone scripts and untitled buffers need local syntax, hover and
+// formatting without inheriting any neighbouring project model.
+const STANDALONE = " standalone";
 
-/** Every running language server, keyed by project-root fsPath (or SINGLE). */
+/** Every running language server, keyed by project-root fsPath (or STANDALONE). */
 export const clients = new Map<string, ManagedClient>();
 
 // Keys of clients being stopped intentionally (restart/deactivate/re-sync), so
@@ -211,13 +211,8 @@ export async function discoverProjectRoots(): Promise<string[]> {
   return [...roots].sort();
 }
 
-/**
- * Reconcile the running servers with the discovered project roots.
- *   - 0 or 1 root: one client (the single-root fast path), rooted at that project
- *     or project-less, serving every `.m1scr` (current behaviour).
- *   - 2+ roots: one client per root, each scoped to its folder so a `.m1scr`
- *     under root A is served only by A's server (#20).
- */
+/** Reconcile one anchored client per project and a standalone client only
+ * when unowned documents need it. Serialize marker and document events. */
 let reconciling = Promise.resolve();
 
 export function syncClients(context: vscode.ExtensionContext): Promise<void> {
@@ -231,59 +226,79 @@ async function reconcileClients(
 ): Promise<void> {
   const roots = await discoverProjectRoots();
 
-  if (roots.length >= 2) {
-    // Multi-root: tear down the single-root client, then one scoped client/root.
-    if (clients.has(SINGLE)) {
-      await stopClientFor(SINGLE);
-    }
-    const desired = new Set(roots);
-    const changed = [
-      ...roots.filter((root) => !clients.has(root)),
-      ...[...clients.keys()].filter((key) => !desired.has(key)),
-    ];
-    // A newly nested or removed root transfers already-open documents.
-    // Reattach those documents by restarting just the affected ancestor.
-    for (const key of [...clients.keys()]) {
-      if (
-        !desired.has(key) ||
-        changed.some((dir) => dir.startsWith(key + path.sep))
-      ) {
-        await stopClientFor(key);
-      }
-    }
-    for (const root of roots) {
-      if (!clients.has(root)) {
-        await startClient(context, root, true);
-      }
-    }
-    return;
+  const standalone = (vscode.workspace.textDocuments ?? []).filter(
+    (doc) =>
+      doc.languageId === "m1scr" &&
+      (doc.uri.scheme === "untitled" ||
+        (doc.uri.scheme === "file" && !projectRootForFile(doc.uri))),
+  );
+  const folders = [
+    ...new Set(
+      standalone
+        .filter((doc) => doc.uri.scheme === "file")
+        .map((doc) => path.dirname(doc.uri.fsPath)),
+    ),
+  ].sort();
+  const desired = new Set(roots);
+  if (!roots.length || standalone.length) desired.add(STANDALONE);
+  const changed = [
+    ...roots.filter((root) => !clients.has(root)),
+    ...[...clients.keys()].filter(
+      (key) => key !== STANDALONE && !desired.has(key),
+    ),
+  ];
+  // Nonrecursive patterns let a loose script sit next to a project without
+  // competing with that project's formatting or rename provider.
+  const selector: DocumentSelector = roots.length
+    ? [
+        { scheme: "untitled", language: "m1scr" },
+        ...folders.map((folder) => ({
+          scheme: "file",
+          language: "m1scr",
+          pattern: {
+            baseUri: vscode.Uri.file(folder).toString(),
+            pattern: "*.m1scr",
+          },
+        })),
+      ]
+    : buildDocumentSelector(undefined, false);
+  for (const [key, managed] of [...clients]) {
+    // A new or removed child marker transfers already-open documents.
+    const reattach =
+      key === STANDALONE
+        ? !isDeepStrictEqual(managed.documentSelector, selector)
+        : changed.some((dir) => dir.startsWith(key + path.sep));
+    if (!desired.has(key) || reattach) await stopClientFor(key);
   }
-
-  // Single-root / project-less fast path: exactly one client under SINGLE.
-  for (const key of [...clients.keys()]) {
-    if (key !== SINGLE) {
-      await stopClientFor(key);
+  for (const root of roots) {
+    if (!clients.has(root)) {
+      const uri = vscode.Uri.file(root);
+      await startClient(
+        context,
+        root,
+        buildDocumentSelector(uri, true),
+        uri,
+        roots.length > 1,
+      );
     }
   }
-  const root = roots[0];
-  const existing = clients.get(SINGLE);
-  if (existing && existing.root === root) {
-    return; // already rooted correctly
+  if (desired.has(STANDALONE) && !clients.has(STANDALONE)) {
+    // vscode-languageclient otherwise defaults to the first workspace
+    // folder, which may be an unrelated M1 project.
+    const anchor = folders.length
+      ? vscode.Uri.file(folders[0])
+      : roots.length
+        ? vscode.Uri.parse("untitled:")
+        : undefined;
+    await startClient(context, undefined, selector, anchor, roots.length > 0);
   }
-  if (existing) {
-    await stopClientFor(SINGLE);
-  }
-  await startClient(context, root, false);
 }
 
-/**
- * Start one server rooted at `root` (undefined = project-less). When `scoped`,
- * the client only handles `.m1scr` files *under* `root` and gets its own named
- * output channel, so multiple project servers don't fight over the same files.
- */
 async function startClient(
   context: vscode.ExtensionContext,
   root: string | undefined,
+  documentSelector: DocumentSelector,
+  anchor: vscode.Uri | undefined,
   scoped: boolean,
 ): Promise<void> {
   const serverPath = resolveServerPath(context);
@@ -302,8 +317,8 @@ async function startClient(
   }
   currentServerPath = serverPath;
 
-  const key = scoped ? (root as string) : SINGLE;
-  const name = root ? path.basename(root) || "m1" : "m1";
+  const key = root ?? STANDALONE;
+  const name = root ? path.basename(root) || "m1" : "standalone";
   // Scoped clients log to their own channel so output is attributable per project.
   const chan = scoped
     ? vscode.window.createOutputChannel(`M1 LSP — ${name}`, { log: true })
@@ -322,9 +337,6 @@ async function startClient(
   };
 
   const rootUri = root ? vscode.Uri.file(root) : undefined;
-  // A scoped client only claims documents under its root; the single client
-  // claims every .m1scr (incl. project-less files outside any root).
-  const documentSelector = buildDocumentSelector(rootUri, scoped);
 
   // Watch the script sources plus every file the server's project model is
   // built from, so it is told (via workspace/didChangeWatchedFiles) when any
@@ -354,7 +366,7 @@ async function startClient(
   // including with bundled servers that predate nested project support.
   const owns = (uri: vscode.Uri) =>
     uri.scheme === "untitled"
-      ? !scoped && !managed.evaluating
+      ? root === undefined
       : projectRootForFile(uri) === root;
   const clientOptions: LanguageClientOptions = {
     documentSelector,
@@ -425,7 +437,7 @@ async function startClient(
     },
     // Pin the server's root to the project dir. vscode-languageclient derives
     // both rootUri and workspaceFolders from clientOptions.workspaceFolder when set.
-    workspaceFolder: rootUri ? { uri: rootUri, name, index: 0 } : undefined,
+    workspaceFolder: anchor ? { uri: anchor, name, index: 0 } : undefined,
     synchronize: {
       fileEvents,
     },

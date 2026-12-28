@@ -40,7 +40,8 @@ other uncovered platforms: see below.)
   (typing `}` snaps the block to the manual's tab + Allman layout) all work
   with no setup.
 - **Multi-root workspaces** — one server per M1 project root, each scoped to
-  its own folder.
+  its own folder. Standalone scripts and untitled buffers use a separate
+  server for local language features, without a project model.
 - **Simulation controls** let you inspect a scenario or replay log in a
   script. [Choose a sample](#inspect-a-simulation) to see channel values in
   hovers and optional inlay hints.

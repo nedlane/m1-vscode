@@ -9,6 +9,7 @@ import {
   clients,
   describeClients,
   initLspClient,
+  projectRootForFile,
   resolveServerPath,
   stopAllClients,
   syncClientSettings,
@@ -103,6 +104,10 @@ export async function activate(
   context.subscriptions.push(output);
 
   const refreshSimulation = registerSimulation(context);
+  const updateStandalone = (doc: vscode.TextDocument) => {
+    if (doc.languageId === "m1scr" && !projectRootForFile(doc.uri))
+      void syncClients(context);
+  };
   initLspClient(output, buildSettings, () => {
     refreshStatusBar();
     refreshSimulation();
@@ -263,6 +268,8 @@ export async function activate(
         applyTraceToAll();
       }
     }),
+    vscode.workspace.onDidOpenTextDocument(updateStandalone),
+    vscode.workspace.onDidCloseTextDocument(updateStandalone),
     // Add/remove servers as project folders enter or leave the workspace.
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void syncClients(context);
