@@ -113,23 +113,27 @@ export async function activate(
   // user to run "Restart Language Server" first.
   registerStatusBar(context);
   registerTaskProvider(context, (line) => output.appendLine(line));
-  registerProjectTree(context, {
-    setType: setChannelType,
-    setUnit: setChannelUnit,
-    setSecurity: setChannelSecurity,
-    createGroup,
-    createConstant,
-    createTable,
-    deleteComponent,
-    renameComponent,
-    setValidation,
-    setQuantity,
-    setFormat,
-    setDps,
-    setDisplayRange,
-    addTag,
-    removeTag,
-  });
+  registerProjectTree(
+    context,
+    {
+      setType: setChannelType,
+      setUnit: setChannelUnit,
+      setSecurity: setChannelSecurity,
+      createGroup,
+      createConstant,
+      createTable,
+      deleteComponent,
+      renameComponent,
+      setValidation,
+      setQuantity,
+      setFormat,
+      setDps,
+      setDisplayRange,
+      addTag,
+      removeTag,
+    },
+    () => void syncClients(context),
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("m1.showOutput", () => output.show()),

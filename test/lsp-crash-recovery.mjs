@@ -12,7 +12,11 @@ const roots = [path.join(work, "a"), path.join(work, "b")];
 const notifications = [];
 const commands = [];
 const created = [];
-const uri = (fsPath) => ({ fsPath, toString: () => `file://${fsPath}` });
+const uri = (fsPath) => ({
+  scheme: "file",
+  fsPath,
+  toString: () => `file://${fsPath}`,
+});
 const output = () => ({ appendLine() {}, dispose() {}, show() {} });
 const State = { Running: 2, Stopped: 1 };
 const CloseAction = { DoNotRestart: 1, Restart: 2 };
@@ -118,6 +122,34 @@ try {
   await lsp.syncClients(context);
   assert.equal(created.length, 2);
   const crashed = lsp.clients.get(roots[0]);
+  const child = path.join(roots[0], "child");
+  for (const root of [...roots, child]) {
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, "Project.m1prj"), "<Project/>");
+  }
+  const middleware = crashed.client.options.middleware;
+  const nested = { uri: uri(path.join(child, "Fan.m1scr")) };
+  const owned = { uri: uri(path.join(roots[0], "Fan.m1scr")) };
+  const unexpected = () =>
+    assert.fail("nested request reached the parent server");
+  await middleware.didOpen(nested, unexpected);
+  await middleware.didChange({ document: nested }, unexpected);
+  await middleware.didSave(nested, unexpected);
+  for (const feature of [
+    "provideHover",
+    "provideDefinition",
+    "prepareRename",
+    "provideCodeLenses",
+  ]) {
+    assert.equal(middleware[feature](nested, {}, {}, unexpected), undefined);
+  }
+  assert.equal(
+    middleware.provideDefinition(owned, {}, {}, () => "ok"),
+    "ok",
+  );
+  middleware.handleDiagnostics(nested.uri, [{}], (_uri, diagnostics) =>
+    assert.deepEqual(diagnostics, []),
+  );
   const healthy = lsp.clients.get(roots[1]);
   assert.equal(
     crashed.client.options.errorHandler.error(

@@ -39,6 +39,10 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), "m1-tree-actions-"));
 // ---------------------------------------------------------------------------
 const registered = new Map(); // id -> handler
 let refreshCount = 0;
+let provider, switchEditor, markerChanged;
+const disposable = () => ({ dispose() {} });
+let components;
+globalThis.__listComponents = () => components;
 
 class EventEmitter {
   constructor() {
@@ -64,7 +68,26 @@ const vscodeShim = {
     }
   },
   window: {
-    registerTreeDataProvider: () => ({ dispose() {} }),
+    registerTreeDataProvider: (_id, tree) => {
+      provider = tree;
+      return disposable();
+    },
+    onDidChangeActiveTextEditor: (fn) => {
+      switchEditor = fn;
+      return disposable();
+    },
+  },
+  workspace: {
+    createFileSystemWatcher: () => ({
+      dispose() {},
+      onDidCreate: disposable,
+      onDidChange: (fn) => {
+        markerChanged = fn;
+        return disposable();
+      },
+      onDidDelete: disposable,
+    }),
+    onDidChangeWorkspaceFolders: disposable,
   },
   commands: {
     registerCommand: (id, handler) => {
@@ -84,7 +107,7 @@ fs.writeFileSync(
   path.join(shimDir, "project-commands.cjs"),
   // project-tree.ts imports { ComponentEntry, listComponents } at module load;
   // only listComponents is referenced at runtime, and not on these code paths.
-  "module.exports = { listComponents: async () => undefined };\n",
+  "module.exports = { listComponents: async () => globalThis.__listComponents() };\n",
 );
 
 globalThis.__vscodeShim = vscodeShim;
@@ -153,7 +176,7 @@ for (const name of fnNames) commands[name] = spy(name);
 
 const context = { subscriptions: [] };
 
-mod.registerProjectTree(context, commands);
+mod.registerProjectTree(context, commands, () => {});
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -215,6 +238,57 @@ for (const [id, fnName] of Object.entries(expected)) {
 }
 
 // ---------------------------------------------------------------------------
+// Real list-components output does not include the Root container.
+components = {
+  projectFile: "a/Project.m1prj",
+  components: [{ path: "Root.Fan.Speed", classname: "Channel" }],
+};
+const [root] = await provider.getChildren();
+check(
+  root?.label === "Root" && root.contextValue === "m1Folder",
+  "implicit Root is visible and read-only",
+);
+const [fan] = await provider.getChildren(root);
+const [speed] = await provider.getChildren(fan);
+check(
+  speed.path === "Root.Fan.Speed" &&
+    speed.projectFile === components.projectFile,
+  "missing ancestors retain the actual component and project",
+);
+calls.length = 0;
+await registered.get("m1.projectTree.delete")(fan);
+check(calls.length === 0, "synthetic groups cannot be deleted");
+
+markerChanged();
+let resolveOld;
+const old = components;
+components = new Promise((resolve) => {
+  resolveOld = resolve;
+});
+const pending = provider.getChildren();
+switchEditor();
+components = {
+  projectFile: "b/Project.m1prj",
+  components: [{ path: "Root.Pump", classname: "GroupCompound" }],
+};
+const [updated] = await provider.getChildren();
+resolveOld(old);
+check(
+  (await pending).length === 0,
+  "an earlier request cannot return outdated nodes",
+);
+check(
+  (await provider.getChildren(root)).length === 0,
+  "old nodes cannot expand into another project",
+);
+const children = await provider.getChildren(updated);
+check(
+  children.length === 1 &&
+    children[0].path === "Root.Pump" &&
+    children[0].projectFile === components.projectFile,
+  "old responses cannot overwrite the current tree",
+);
+
 fs.rmSync(work, { recursive: true, force: true });
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);

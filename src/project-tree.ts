@@ -33,15 +33,17 @@ class ComponentNode extends vscode.TreeItem {
     this.description = props.join(" · ");
     this.tooltip = `${path}\n${cls}`;
     // Drives the context-menu `when` clauses in package.json.
-    this.contextValue = cls.includes("Channel")
-      ? "m1Channel"
-      : cls.includes("Parameter")
-        ? "m1Parameter"
-        : cls.includes("GroupCompound")
-          ? "m1Group"
-          : "m1Component";
+    this.contextValue = !entry
+      ? "m1Folder"
+      : cls.includes("Channel")
+        ? "m1Channel"
+        : cls.includes("Parameter")
+          ? "m1Parameter"
+          : cls.includes("GroupCompound")
+            ? "m1Group"
+            : "m1Component";
     this.iconPath = new vscode.ThemeIcon(
-      cls.includes("GroupCompound")
+      !entry || cls.includes("GroupCompound")
         ? "symbol-namespace"
         : cls.includes("Func") || cls.includes("Method")
           ? "symbol-method"
@@ -60,35 +62,41 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<ComponentNod
 
   /** path → entry, plus a child index by parent path. */
   private projectFile: string | undefined;
+  private generation = 0;
+  private loading?: Promise<void>;
   private byPath = new Map<string, ComponentEntry>();
   private children = new Map<string, Set<string>>();
 
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   refresh(): void {
+    this.generation++;
+    this.loading = undefined;
+    this.projectFile = undefined;
     this.byPath.clear();
     this.children.clear();
     this.emitter.fire(undefined);
   }
 
-  private async load(): Promise<void> {
-    if (this.byPath.size > 0) {
-      return;
-    }
+  private async load(generation: number): Promise<void> {
     const result = await listComponents(this.context).catch(() => undefined);
-    if (!result) {
+    if (!result || generation !== this.generation) {
       return;
     }
     this.projectFile = result.projectFile;
     for (const entry of result.components) {
       this.byPath.set(entry.path, entry);
-      const parent = entry.path.includes(".")
-        ? entry.path.slice(0, entry.path.lastIndexOf("."))
-        : "";
-      if (!this.children.has(parent)) {
-        this.children.set(parent, new Set());
+      // list-components may omit Root or an intermediate group. Index
+      // every path segment without inventing editable project components.
+      let child = entry.path;
+      while (child) {
+        const parent = child.slice(0, Math.max(0, child.lastIndexOf(".")));
+        const siblings = this.children.get(parent) ?? new Set<string>();
+        if (siblings.has(child)) break;
+        siblings.add(child);
+        this.children.set(parent, siblings);
+        child = parent;
       }
-      this.children.get(parent)?.add(entry.path);
     }
   }
 
@@ -97,7 +105,14 @@ export class ProjectTreeProvider implements vscode.TreeDataProvider<ComponentNod
   }
 
   async getChildren(node?: ComponentNode): Promise<ComponentNode[]> {
-    await this.load();
+    const generation = this.generation;
+    await (this.loading ??= this.load(generation));
+    if (
+      generation !== this.generation ||
+      (node && node.projectFile !== this.projectFile)
+    ) {
+      return [];
+    }
     const parent = node?.path ?? "";
     const kids = [...(this.children.get(parent) ?? [])].sort();
     // The synthetic top level holds `Root` (and any stray top-level names).
@@ -139,8 +154,15 @@ export function registerProjectTree(
     addTag: ProjectCommand;
     removeTag: ProjectCommand;
   },
+  onProjectsChanged: () => void,
 ): void {
   const provider = new ProjectTreeProvider(context);
+  const watcher = vscode.workspace.createFileSystemWatcher("**/Project.m1prj");
+  const refresh = () => provider.refresh();
+  const projectsChanged = () => {
+    refresh();
+    onProjectsChanged();
+  };
 
   // The node-action context-menu commands are all the identical shape:
   // run a commands.* verb with the node's path pre-selected, then refresh the
@@ -166,6 +188,12 @@ export function registerProjectTree(
   ];
 
   context.subscriptions.push(
+    watcher,
+    watcher.onDidCreate(projectsChanged),
+    watcher.onDidDelete(projectsChanged),
+    watcher.onDidChange(refresh),
+    vscode.window.onDidChangeActiveTextEditor(refresh),
+    vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     vscode.window.registerTreeDataProvider("m1ProjectExplorer", provider),
     // refresh has no node arg and a different body, so keep it explicit.
     vscode.commands.registerCommand("m1.projectTree.refresh", () =>
@@ -173,6 +201,7 @@ export function registerProjectTree(
     ),
     ...treeActions.map(([id, fn]) =>
       vscode.commands.registerCommand(id, async (node: ComponentNode) => {
+        if (node?.contextValue === "m1Folder") return;
         await fn(context, node?.path, node?.projectFile);
         provider.refresh();
       }),

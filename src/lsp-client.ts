@@ -6,6 +6,7 @@ import {
   CloseAction,
   DocumentSelector,
   ErrorAction,
+  FileChangeType,
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
@@ -192,7 +193,7 @@ export function resolveServerPath(
  * workspace folder (matching m1-lsp's ancestor-only discovery), plus any
  * `Project.m1prj` nested below an opened folder. Sorted + deduplicated.
  */
-async function discoverProjectRoots(): Promise<string[]> {
+export async function discoverProjectRoots(): Promise<string[]> {
   const roots = new Set<string>();
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
     const root = walkUpToProject(folder.uri.fsPath);
@@ -217,7 +218,15 @@ async function discoverProjectRoots(): Promise<string[]> {
  *   - 2+ roots: one client per root, each scoped to its folder so a `.m1scr`
  *     under root A is served only by A's server (#20).
  */
-export async function syncClients(
+let reconciling = Promise.resolve();
+
+export function syncClients(context: vscode.ExtensionContext): Promise<void> {
+  const current = reconciling.then(() => reconcileClients(context));
+  reconciling = current.catch(() => {});
+  return current;
+}
+
+async function reconcileClients(
   context: vscode.ExtensionContext,
 ): Promise<void> {
   const roots = await discoverProjectRoots();
@@ -228,8 +237,17 @@ export async function syncClients(
       await stopClientFor(SINGLE);
     }
     const desired = new Set(roots);
+    const changed = [
+      ...roots.filter((root) => !clients.has(root)),
+      ...[...clients.keys()].filter((key) => !desired.has(key)),
+    ];
+    // A newly nested or removed root transfers already-open documents.
+    // Reattach those documents by restarting just the affected ancestor.
     for (const key of [...clients.keys()]) {
-      if (!desired.has(key)) {
+      if (
+        !desired.has(key) ||
+        changed.some((dir) => dir.startsWith(key + path.sep))
+      ) {
         await stopClientFor(key);
       }
     }
@@ -331,18 +349,71 @@ async function startClient(
 
   // Until initialize returns, only use settings understood by older servers.
   const initialSettings = buildSettings(rootUri);
-  // Single-client selectors also match unrelated files, and a parent glob
-  // matches nested projects. Never show this project's trace in either.
-  const canInspect = (doc: vscode.TextDocument) =>
-    !managed.evaluating || projectRootForFile(doc.uri) === root;
+  // A relative pattern also matches nested projects. Check the nearest
+  // marker before synchronising buffers or serving a document request,
+  // including with bundled servers that predate nested project support.
+  const owns = (uri: vscode.Uri) =>
+    uri.scheme === "untitled"
+      ? !scoped && !managed.evaluating
+      : projectRootForFile(uri) === root;
   const clientOptions: LanguageClientOptions = {
     documentSelector,
     outputChannel: chan,
     middleware: {
+      didOpen: async (doc, next) => {
+        if (owns(doc.uri)) await next(doc);
+      },
+      didChange: async (event, next) => {
+        if (owns(event.document.uri)) await next(event);
+      },
+      didSave: async (doc, next) => {
+        if (owns(doc.uri)) await next(doc);
+      },
+      handleDiagnostics: (uri, diagnostics, next) =>
+        next(uri, owns(uri) ? diagnostics : []),
+      provideDiagnostics: (doc, previous, token, next) =>
+        owns("uri" in doc ? doc.uri : doc)
+          ? next(doc, previous, token)
+          : undefined,
       provideHover: (doc, position, token, next) =>
-        canInspect(doc) ? next(doc, position, token) : undefined,
+        owns(doc.uri) ? next(doc, position, token) : undefined,
       provideInlayHints: (doc, range, token, next) =>
-        canInspect(doc) ? next(doc, range, token) : undefined,
+        owns(doc.uri) ? next(doc, range, token) : undefined,
+      provideDefinition: (doc, position, token, next) =>
+        owns(doc.uri) ? next(doc, position, token) : undefined,
+      provideReferences: (doc, position, context, token, next) =>
+        owns(doc.uri) ? next(doc, position, context, token) : undefined,
+      provideCompletionItem: (doc, position, context, token, next) =>
+        owns(doc.uri) ? next(doc, position, context, token) : undefined,
+      prepareRename: (doc, position, token, next) =>
+        owns(doc.uri) ? next(doc, position, token) : undefined,
+      provideRenameEdits: (doc, position, name, token, next) =>
+        owns(doc.uri) ? next(doc, position, name, token) : undefined,
+      provideCodeActions: (doc, range, context, token, next) =>
+        owns(doc.uri) ? next(doc, range, context, token) : undefined,
+      provideCodeLenses: (doc, token, next) =>
+        owns(doc.uri) ? next(doc, token) : undefined,
+      workspace: {
+        didChangeWatchedFile: async (event, next) => {
+          const uri = vscode.Uri.parse(event.uri);
+          // Marker creation and removal also change the parent project's
+          // script set. An ordinary edit belongs to the nearest root.
+          const marker = path.basename(uri.fsPath) === PROJECT_MARKER;
+          const inTree = root && uri.fsPath.startsWith(root + path.sep);
+          const changedBoundary =
+            marker && inTree && event.type !== FileChangeType.Changed;
+          const name = path.basename(uri.fsPath);
+          const config = [
+            "m1-tools.toml",
+            ".m1lint.toml",
+            ".m1fmt.toml",
+            "parameters.m1cfg",
+          ].includes(name);
+          const ancestorConfig =
+            config && root?.startsWith(path.dirname(uri.fsPath) + path.sep);
+          if (owns(uri) || changedBoundary || ancestorConfig) await next(event);
+        },
+      },
     },
     // The stopped-state handler owns crash recovery and its notification.
     errorHandler: {
