@@ -33,6 +33,11 @@
     "onLanguage:m1scr"
   ],
   "contributes": {
+    "breakpoints": [
+      {
+        "language": "m1scr"
+      }
+    ],
     "languages": [
       {
         "id": "m1scr",
@@ -119,6 +124,14 @@
       {
         "command": "m1.showDiagnosticInfo",
         "title": "M1: Show Diagnostic Info"
+      },
+      {
+        "command": "m1.debugSimulation",
+        "title": "M1: Debug Simulation…"
+      },
+      {
+        "command": "m1.openSimulationFailure",
+        "title": "M1: Open CI Simulation Failure…"
       },
       {
         "command": "m1.startSimulation",
@@ -884,7 +897,7 @@
     "lint:fetch": "node scripts/fetch-lint.mjs",
     "fmt:fetch": "node scripts/fetch-fmt.mjs",
     "server:verify": "node scripts/verify-server-pin.mjs",
-    "test": "node test/grammar-tokenize.mjs && node test/contributes.mjs && node test/word-pattern.mjs && node test/settings-surface.mjs && node scripts/check-readme-commands.mjs && node scripts/check-readme-settings.mjs && node test/tasks-multiroot.mjs && node test/pick-channel-reuse.mjs && node test/create-typed-component-argv.mjs && node test/storage-types-single-source.mjs && node test/validate-diagnostics-dispose.mjs && node test/project-tree-actions.mjs && node test/project-diff.mjs && node test/lsp-crash-recovery.mjs && node test/lsp-smoke.mjs",
+    "test": "node test/grammar-tokenize.mjs && node test/contributes.mjs && node test/word-pattern.mjs && node test/settings-surface.mjs && node scripts/check-readme-commands.mjs && node scripts/check-readme-settings.mjs && node test/tasks-multiroot.mjs && node test/pick-channel-reuse.mjs && node test/create-typed-component-argv.mjs && node test/storage-types-single-source.mjs && node test/validate-diagnostics-dispose.mjs && node test/project-tree-actions.mjs && node test/project-diff.mjs && node test/trace-debugger.mjs && node test/lsp-crash-recovery.mjs && node test/lsp-smoke.mjs",
     "test:grammar": "node test/grammar-tokenize.mjs",
     "test:contributes": "node test/contributes.mjs",
     "test:scaffold": "node test/scaffold.mjs",

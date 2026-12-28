@@ -10,7 +10,7 @@ import {
 } from "./lsp-client";
 
 type Tick = "first" | "last" | number;
-type Project = ManagedClient & { root: string };
+export type Project = ManagedClient & { root: string };
 interface SimulationState {
   enabled: boolean;
   scenario?: string;
@@ -104,7 +104,7 @@ function activeProject(): Project | undefined {
   return projects().find((project) => project.root === root);
 }
 
-async function pickProject(): Promise<Project | undefined> {
+export async function pickProject(): Promise<Project | undefined> {
   const active = activeProject();
   if (active) return active;
   const doc = vscode.window.activeTextEditor?.document;
@@ -136,7 +136,7 @@ async function pickProject(): Promise<Project | undefined> {
   return picked?.project;
 }
 
-async function chooseSource(
+export async function chooseSource(
   root: string,
   uri?: vscode.Uri,
 ): Promise<Overrides["source"]> {

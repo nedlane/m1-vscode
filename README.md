@@ -202,6 +202,39 @@ This list is guarded against rot: `node scripts/check-readme-commands.mjs`
 is missing here. The Settings table above is guarded by the parallel
 `node scripts/check-readme-settings.mjs`.
 
+## Debug a recorded simulation
+
+Save your scripts. Run **M1: Debug Simulation…** and choose a TOML or JSON
+scenario or a CSV log. Open **Watches** to plot selected channels. Step
+through individual ticks, jump to a tick, or use **Continue** and
+**Previous stop** to move between breakpoints.
+
+- Press F9 on an executable line in a script for a source breakpoint.
+  Add a channel condition such as `Root.Fan.Temperature >= 95` for a stop
+  based on the sampled value. A source breakpoint can also have a condition.
+- Select a calculation number to follow its inputs, including state from
+  earlier ticks. Select the source location to open the corresponding script.
+- **Compare run** checks another run on the same time axis. A dashed line
+  marks its values. Select a first difference to jump to that tick.
+- **Inject input** changes a number or boolean in memory. Scenarios also
+  accept a time series such as `{"series":[[0,20],[0.1,100]]}`. The panel
+  compares against the original run unless you chose another baseline.
+  **Restore inputs** removes overrides. No project or scenario file is edited.
+
+Run **M1: Open CI Simulation Failure…** and choose the private
+`m1-failure.json` from a CI run. Open the same checkout used by CI and
+preserve the relative paths of its scenario and configuration files. The
+panel opens at the recorded tick and watches the reported channel. Keep
+failure files, traces and LSP traffic logs private.
+
+The panel replays saved simulations independently of ordinary hover settings.
+It never connects to an ECU. Set `m1.server.path` to a server advertising
+`m1TraceDebugger`. For source breakpoints, calculations, calibration files
+and temporary overrides, put an `m1-eval` build supporting `--debug-trace`
+beside the server or on `PATH`, or set `M1_EVAL_PATH` before starting VS Code.
+Restart the server after changing binaries. Channel playback, conditions
+and comparisons work with the server's embedded evaluator.
+
 ## Compare saved projects and calibrations
 
 Run **M1: Compare Project or Calibration…** from a project script.
