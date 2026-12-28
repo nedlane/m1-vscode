@@ -25,9 +25,16 @@ export function runLocal(
               }
             : process.env,
       },
-      (error, stdout, stderr) => {
+      (error, stdout) => {
         if (error && !(acceptDifferences && error.code === 1)) {
-          reject(new Error(stderr.toString().trim() || error.message));
+          // Both stderr and Node's error message can contain project data.
+          reject(
+            new Error(
+              command === "git"
+                ? "Git could not read the selected revision or files."
+                : "m1-project could not compare the selected files.",
+            ),
+          );
         } else {
           resolve(stdout);
         }

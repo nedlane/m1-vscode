@@ -21,7 +21,12 @@ export interface Comparison {
 }
 
 export function parseChanges(text: string): Change[] {
-  const rows: Change[] = JSON.parse(text);
+  let rows: Change[];
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    throw new Error("Unrecognized m1-project diff output. Update m1-project.");
+  }
   const value = (v: unknown) => v == null || typeof v === "string";
   if (
     !Array.isArray(rows) ||

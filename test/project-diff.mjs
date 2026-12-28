@@ -117,9 +117,31 @@ try {
   old = true;
   await assert.rejects(compare("m1-project", target), /m1.project.path/);
   assert.throws(() => parseChanges('[{"path":"Root.Map"}]'), /Unrecognized/);
+  assert.throws(() => parseChanges("private output"), /Unrecognized/);
   assert.throws(
     () => parseChanges(JSON.stringify([{ ...rows[1], site: [1, 2] }])),
     /Unrecognized/,
+  );
+  const local = path.join(dir, "local-tool.cjs");
+  await build({
+    entryPoints: [path.join(repo, "src/local-tool.ts")],
+    outfile: local,
+    bundle: true,
+    platform: "node",
+  });
+  const { runLocal } = require(local);
+  await assert.rejects(
+    runLocal(
+      process.execPath,
+      ["-e", "console.error('private output'); process.exit(2)"],
+      dir,
+      true,
+    ),
+    (error) => {
+      assert.match(error.message, /could not compare/);
+      assert.doesNotMatch(error.message, /private output/);
+      return true;
+    },
   );
   console.log(
     "Project comparison: grouped fields, Git blobs, cleanup and tool compatibility passed",
