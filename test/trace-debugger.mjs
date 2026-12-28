@@ -10,7 +10,7 @@ import { build } from "esbuild";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "m1-replay-"));
 const root = path.join(work, "repo");
-const project = path.join(root, "Project.m1prj");
+const project = path.join(root, "PROJECT.M1PRJ");
 const input = path.join(root, "failure scenario.json");
 const receipt = path.join(work, "m1-failure.json");
 const channel = "Root.Fan.Requested";
@@ -149,7 +149,6 @@ try {
       pickProject: async () => managed,
       chooseSource: async () => ({ scenario: input }),
     },
-    utils: { PROJECT_MARKER: "Project.m1prj" },
   };
   globalThis.__traceTest = aliases;
   const bundled = path.join(work, "debugger.cjs");
@@ -163,7 +162,7 @@ try {
         name: "shim",
         setup(build) {
           build.onResolve(
-            { filter: /^(vscode|\.\/(lsp-client|simulation|utils))$/ },
+            { filter: /^(vscode|\.\/(lsp-client|simulation))$/ },
             ({ path: name }) => ({
               path: path.basename(name),
               namespace: "mock",
@@ -185,10 +184,12 @@ try {
   await open();
   assert.deepEqual(errors, []);
   assert.equal(calls[0].tick, 3);
+  assert.equal(calls[0].project, uri(project).toString());
   assert.deepEqual(calls[0].watches, [channel]);
   assert.equal(calls[0].breakpoints.length, 1);
   assert.equal(calls[0].breakpoints[0].line, 15);
   assert.equal(calls[0].run.input, uri(input).toString());
+  assert.equal(calls[0].run.skipProjectConfig, true);
   assert.match(panel.webview.html, /Cooling &lt;Fan&gt;/);
   assert.doesNotMatch(panel.webview.html, /<script>private/);
   assert.match(panel.webview.html, /default-src 'none'/);
@@ -205,6 +206,9 @@ try {
   await action("inject");
   assert.deepEqual(calls.at(-1).run.overrides, { [selected]: 105 });
   assert.equal(calls.at(-1).baseline.overrides, undefined);
+  assert.equal(calls.at(-1).baseline.skipProjectConfig, true);
+  await action("compare");
+  assert.equal(calls.at(-1).baseline.skipProjectConfig, true);
   await action("difference");
   assert.equal(calls.at(-1).tick, 2);
   await action("restore");
@@ -213,6 +217,18 @@ try {
   assert.equal(calls.at(-1).tick, 3);
   panel.dispose();
   assert.equal(calls.at(-1).close, true);
+  const config = path.join(root, "test.m1cfg");
+  fs.writeFileSync(config, "");
+  write({ config: "test.m1cfg" });
+  await open();
+  assert.equal(calls.at(-1).run.config, uri(config).toString());
+  assert.equal(calls.at(-1).run.skipProjectConfig, undefined);
+  await action("compare");
+  assert.equal(calls.at(-1).baseline.config, uri(config).toString());
+  panel.dispose();
+  await commands.get("m1.debugSimulation")();
+  assert.equal(calls.at(-1).run.skipProjectConfig, undefined);
+  panel.dispose();
   const before = calls.length;
   const invalid = [
     { tick: -1 },
@@ -229,6 +245,14 @@ try {
     await open();
   }
   assert.equal(errors.length, invalid.length);
+  write({ scenario: "private channel data.toml" });
+  await open();
+  assert.match(errors.at(-1), /missing/);
+  assert.doesNotMatch(errors.at(-1), /private channel data/);
+  fs.writeFileSync(receipt, "private channel data");
+  await open();
+  assert.match(errors.at(-1), /valid JSON/);
+  assert.doesNotMatch(errors.at(-1), /private channel data/);
   assert.equal(calls.length, before);
   managed.client.initializeResult.capabilities.experimental = {};
   await commands.get("m1.debugSimulation")();

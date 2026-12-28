@@ -5,6 +5,7 @@ export type Scalar = number | boolean | string | null;
 export interface Run {
   input: string;
   config?: string;
+  skipProjectConfig?: boolean;
   overrides?: Record<string, unknown>;
 }
 export interface Failure {
@@ -70,7 +71,13 @@ export async function readFailure(
   filename: string,
   workspace: string,
 ): Promise<Failure> {
-  const failure = JSON.parse(await fs.readFile(filename, "utf8"));
+  let failure;
+  try {
+    failure = JSON.parse(await fs.readFile(filename, "utf8"));
+  } catch {
+    // Parser errors can quote the original artifact in an editor notification.
+    throw new Error("Choose a readable m1-failure.json with valid JSON.");
+  }
   if (
     failure?.version !== 1 ||
     typeof failure.case !== "string" ||
@@ -85,7 +92,9 @@ export async function readFailure(
       "Choose a version 1 m1-failure.json with a case and a nonnegative tick.",
     );
   }
-  const root = await fs.realpath(workspace);
+  const root = await fs.realpath(workspace).catch(() => {
+    throw new Error("Open the checkout used by CI.");
+  });
   async function local(value: unknown, pattern: RegExp) {
     if (
       typeof value !== "string" ||
@@ -98,9 +107,11 @@ export async function readFailure(
         "Failure paths must be relative to the selected workspace.",
       );
     }
-    const resolved = await fs.realpath(
-      path.join(root, ...value.split(/[\\/]/)),
-    );
+    const resolved = await fs
+      .realpath(path.join(root, ...value.split(/[\\/]/)))
+      .catch(() => undefined);
+    if (!resolved)
+      throw new Error("A recorded input is missing from the checkout.");
     const rel = path.relative(root, resolved);
     if (
       !rel ||
@@ -108,7 +119,7 @@ export async function readFailure(
       rel.startsWith(".." + path.sep) ||
       path.isAbsolute(rel) ||
       !pattern.test(resolved) ||
-      !(await fs.stat(resolved)).isFile()
+      !(await fs.stat(resolved).catch(() => undefined))?.isFile()
     ) {
       throw new Error("Failure files must stay inside the selected workspace.");
     }

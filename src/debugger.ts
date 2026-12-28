@@ -6,7 +6,7 @@ import { clients, projectRootForFile } from "./lsp-client";
 import { chooseSource, pickProject, Project } from "./simulation";
 import { Failure, readFailure, TraceState, TraceView } from "./trace-data";
 import { panelHtml } from "./trace-panel";
-import { PROJECT_MARKER } from "./utils";
+import { projectFileIn } from "./utils";
 
 const panels = new Map<string, vscode.WebviewPanel>();
 const file = (p: string) => vscode.Uri.file(p).toString();
@@ -48,7 +48,8 @@ async function failureRun(uri?: vscode.Uri) {
   for (const managed of clients.values()) {
     if (
       managed.root &&
-      (await fs.realpath(managed.root)) === path.dirname(failure.project)
+      (await fs.realpath(managed.root).catch(() => undefined)) ===
+        path.dirname(failure.project)
     ) {
       return { project: managed as Project, failure };
     }
@@ -67,9 +68,21 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
       "Set m1.server.path to m1-lsp with m1TraceDebugger and restart the server. Start Simulation still offers hover and inlay values.",
     );
   }
+  const descriptor = projectFileIn(project.root);
+  if (!descriptor)
+    throw new Error("Open a saved M1 project and restart the server.");
+  if (
+    failure &&
+    (await fs.realpath(descriptor).catch(() => undefined)) !== failure.project
+  )
+    throw new Error("Open the project recorded by CI and restart the server.");
   let state: TraceState = {
-    project: file(path.join(project.root, PROJECT_MARKER)),
-    run: { input: source, config: failure?.config && file(failure.config) },
+    project: file(descriptor),
+    run: {
+      input: source,
+      config: failure?.config && file(failure.config),
+      skipProjectConfig: failure && !failure.config ? true : undefined,
+    },
     tick: failure?.tick ?? 0,
     watches: failure?.channel ? [failure.channel] : [],
     conditions: [],
@@ -192,7 +205,11 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
         const other = await input(project.root);
         if (other)
           await update({
-            baseline: { input: other, config: state.run.config },
+            baseline: {
+              input: other,
+              config: state.run.config,
+              skipProjectConfig: state.run.skipProjectConfig,
+            },
           });
         break;
       }

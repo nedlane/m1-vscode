@@ -224,8 +224,10 @@ through individual ticks, jump to a tick, or use **Continue** and
 Run **M1: Open CI Simulation Failure…** and choose the private
 `m1-failure.json` from a CI run. Open the same checkout used by CI and
 preserve the relative paths of its scenario and configuration files. The
-panel opens at the recorded tick and watches the reported channel. Keep
-failure files, traces and LSP traffic logs private.
+panel opens at the recorded tick and watches the reported channel. If CI
+omitted a calibration, replay and comparisons also omit it, even when the
+project contains `parameters.m1cfg`. Keep failure files, traces and LSP
+traffic logs private.
 
 The panel replays saved simulations independently of ordinary hover settings.
 It never connects to an ECU. Set `m1.server.path` to a server advertising
