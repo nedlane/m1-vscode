@@ -43,6 +43,7 @@ import {
   setValidation,
   validateProject,
 } from "./project-commands";
+import { registerComparison } from "./compare";
 import { registerProjectTree } from "./project-tree";
 import { showSecurityMatrix } from "./security-matrix";
 import {
@@ -107,6 +108,7 @@ export async function activate(
     refreshSimulation();
   });
   initProjectCommands(output, context);
+  registerComparison(context);
 
   // #73 / #75 / #77: status bar, task provider, project explorer — registered
   // once on activation so they are present immediately without requiring the

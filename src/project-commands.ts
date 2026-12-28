@@ -41,7 +41,7 @@ export function initProjectCommands(
  * Resolve the `m1-project` binary: the `m1.project.path` setting, then a bundled
  * copy under the extension's `server/` dir, then `m1-project` on PATH.
  */
-function resolveProjectBin(
+export function resolveProjectBin(
   context: vscode.ExtensionContext,
 ): string | undefined {
   return resolveBin(context, "project.path", PROJECT_BIN, (line) =>

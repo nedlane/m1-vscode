@@ -201,6 +201,21 @@ This list is guarded against rot: `node scripts/check-readme-commands.mjs`
 is missing here. The Settings table above is guarded by the parallel
 `node scripts/check-readme-settings.mjs`.
 
+## Compare saved projects and calibrations
+
+Run **M1: Compare Project or Calibration…** from a project script.
+Choose previous files or a local Git revision such as `HEAD`. Choose the
+calibration-only mode to compare two `.m1cfg` files with the same project.
+Git comparisons read the same paths at the chosen commit. They leave your
+working tree, index and saved files alone.
+
+Search by component, field or value. Select a result to open a read-only
+side-by-side view. Permissions, schedules and table cells appear in separate
+groups. Cell coordinates are zero-based X, Y, Z. The symbol `∅` means the
+field is missing, while `""` is an empty value. This view compares the fields
+supported by `m1-project diff` and excludes script bodies. If the bundled
+tool lacks this command, set `m1.project.path` to a compatible binary.
+
 ## Develop
 
 ```sh
