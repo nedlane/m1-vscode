@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "features/**"]
 
 # Least-privilege default: every job only reads the repo (and downloads public
 # release assets). Jobs opt into more only if they need it.
