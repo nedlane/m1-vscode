@@ -17,7 +17,8 @@ const channel = "Root.Fan.Requested";
 const commands = new Map(),
   errors = [],
   calls = [];
-let panel, selected, answer, reveal;
+let panel, selected, answer, reveal, beforeOpen;
+let dirty = false;
 const uri = (fsPath) => ({
   scheme: "file",
   fsPath,
@@ -38,8 +39,8 @@ class SourceBreakpoint {
 
 try {
   fs.mkdirSync(root);
-  for (const file of [project, input, script.fsPath])
-    fs.writeFileSync(file, "");
+  for (const file of [project, input]) fs.writeFileSync(file, "");
+  fs.writeFileSync(script.fsPath, "Fan = 0;\n");
   const failure = {
     version: 1,
     project: path.basename(project),
@@ -107,7 +108,10 @@ try {
     workspace: {
       workspaceFolders: [{ uri: uri(root) }],
       getWorkspaceFolder: () => undefined,
-      openTextDocument: async (uri) => ({ uri, isDirty: false }),
+      openTextDocument: async (uri) => {
+        beforeOpen?.();
+        return { uri, isDirty: dirty };
+      },
     },
     debug: {
       SourceBreakpoint,
@@ -201,6 +205,40 @@ try {
   assert.equal(calls.at(-1).inspect, 12);
   await action("source");
   assert.deepEqual(reveal.args, [15, 0, 15, 9]);
+  reveal = undefined;
+  dirty = true;
+  await action("source");
+  assert.equal(reveal, undefined);
+  assert.match(errors.pop(), /reload the trace/i);
+  // Saving clears isDirty. The range in this panel still belongs to the old file.
+  dirty = false;
+  fs.writeFileSync(script.fsPath, "// saved edit\nFan = 0;\n");
+  await action("source");
+  assert.equal(reveal, undefined, "saved edit opened a stale source range");
+  assert.match(errors.pop(), /reload the trace/i);
+  await action("refresh");
+  await action("source");
+  assert.deepEqual(reveal.args, [15, 0, 15, 9]);
+  reveal = undefined;
+  // Replacing a file with another of the same length invalidates the range.
+  const replacement = path.join(root, "replacement.m1scr");
+  fs.writeFileSync(replacement, "// saved edit\nFan = 1;\n");
+  fs.renameSync(replacement, script.fsPath);
+  await action("source");
+  assert.equal(reveal, undefined);
+  assert.match(errors.pop(), /reload the trace/i);
+  fs.unlinkSync(script.fsPath);
+  await action("refresh");
+  fs.writeFileSync(script.fsPath, "Fan = 2;\n");
+  await action("source");
+  assert.equal(reveal, undefined, "no source revision was available at render");
+  assert.match(errors.pop(), /reload the trace/i);
+  await action("refresh");
+  beforeOpen = () => fs.appendFileSync(script.fsPath, "// edit during open\n");
+  await action("source");
+  beforeOpen = undefined;
+  assert.equal(reveal, undefined, "edit during open revealed a stale range");
+  assert.match(errors.pop(), /reload the trace/i);
   selected = "Root.Fan.Temperature";
   answer = "105";
   await action("inject");

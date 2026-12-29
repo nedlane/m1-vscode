@@ -57,6 +57,9 @@ jobs:
       - name: Test simulation controls
         run: node test/simulation.mjs
 
+      - name: Test trace navigation
+        run: node test/trace-debugger.mjs
+
       - name: Bundle
         run: npm run build
 

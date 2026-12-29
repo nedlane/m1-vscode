@@ -59,6 +59,40 @@ async function failureRun(uri?: vscode.Uri) {
   );
 }
 
+function ownsScript(root: string, uri: vscode.Uri) {
+  return (
+    uri.scheme === "file" &&
+    /\.m1scr$/i.test(uri.fsPath) &&
+    projectRootForFile(uri) === root
+  );
+}
+
+async function sourceRevision(uri: vscode.Uri) {
+  const stat = await fs
+    .lstat(uri.fsPath, { bigint: true })
+    .catch(() => undefined);
+  if (!stat?.isFile()) return undefined;
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
+// A trace can contain many calculations from one script. Stamp each owned
+// source once per response, without opening documents just to render the panel.
+async function sourceRevisions(root: string, view: TraceView) {
+  const locations = new Set(
+    view.events.flatMap(({ location }) => (location ? [location.uri] : [])),
+  );
+  const revisions = new Map<string, string>();
+  await Promise.all(
+    [...locations].map(async (location) => {
+      const uri = vscode.Uri.parse(location);
+      if (!ownsScript(root, uri)) return;
+      const revision = await sourceRevision(uri);
+      if (revision) revisions.set(location, revision);
+    }),
+  );
+  return revisions;
+}
+
 async function openTrace(project: Project, source: string, failure?: Failure) {
   if (
     project.client.initializeResult?.capabilities.experimental
@@ -107,7 +141,7 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
     );
     if (![...clients.values()].includes(project))
       throw new Error("The server restarted. Reopen the trace.");
-    return project.client.sendRequest<TraceView>(method, {
+    const result = await project.client.sendRequest<TraceView>(method, {
       ...params,
       advance,
       breakpoints: [
@@ -115,8 +149,12 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
         ...conditions.map((condition) => ({ condition })),
       ],
     });
+    return {
+      view: result,
+      revisions: await sourceRevisions(project.root, result),
+    };
   };
-  let view = await request(state);
+  let { view, revisions } = await request(state);
   const previous = panels.get(project.root);
   const panel = vscode.window.createWebviewPanel(
     "m1Trace",
@@ -137,8 +175,8 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
     const candidate = { ...state, inspect: undefined, ...patch };
     const result = await request(candidate, advance);
     if (disposed) return;
-    state = { ...candidate, tick: result.tick };
-    view = result;
+    state = { ...candidate, tick: result.view.tick };
+    ({ view, revisions } = result);
     render();
   }
   async function handle(action: string, index: number) {
@@ -265,16 +303,24 @@ async function openTrace(project: Project, source: string, failure?: Failure) {
         const loc = view.events[index]?.location;
         if (!loc) return;
         const uri = vscode.Uri.parse(loc.uri);
+        if (!ownsScript(project.root, uri)) return;
+        const saved = revisions.get(loc.uri);
+        const stale = new Error(
+          "Save the script and reload the trace before opening this calculation.",
+        );
+        if (!saved || (await sourceRevision(uri)) !== saved) throw stale;
+        const doc = await Promise.resolve(
+          vscode.workspace.openTextDocument(uri),
+        ).catch(() => undefined);
+        // Opening a document can yield to a save or a project change.
         if (
-          projectRootForFile(uri) !== project.root ||
-          !/\.m1scr$/i.test(uri.fsPath)
+          !doc ||
+          (await sourceRevision(uri)) !== saved ||
+          doc.isClosed ||
+          doc.isDirty ||
+          !ownsScript(project.root, uri)
         )
-          return;
-        const doc = await vscode.workspace.openTextDocument(uri);
-        if (doc.isDirty)
-          throw new Error(
-            "Save the script and reload the trace before opening this calculation.",
-          );
+          throw stale;
         const { start, end } = loc.range;
         await vscode.window.showTextDocument(doc, {
           viewColumn: vscode.ViewColumn.One,
