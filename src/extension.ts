@@ -11,6 +11,7 @@ import {
   initLspClient,
   resolveServerPath,
   stopAllClients,
+  syncClientSettings,
   syncClients,
 } from "./lsp-client";
 import {
@@ -44,6 +45,11 @@ import {
 } from "./project-commands";
 import { registerProjectTree } from "./project-tree";
 import { showSecurityMatrix } from "./security-matrix";
+import {
+  registerSimulation,
+  simulationSettings,
+  updateSimulationOverrides,
+} from "./simulation";
 import { refreshStatusBar, registerStatusBar } from "./status-bar";
 import { registerTaskProvider } from "./tasks";
 import { findProjectDir } from "./utils";
@@ -95,7 +101,11 @@ export async function activate(
   });
   context.subscriptions.push(output);
 
-  initLspClient(output, buildSettings, refreshStatusBar);
+  const refreshSimulation = registerSimulation(context);
+  initLspClient(output, buildSettings, () => {
+    refreshStatusBar();
+    refreshSimulation();
+  });
   initProjectCommands(output, context);
 
   // #73 / #75 / #77: status bar, task provider, project explorer — registered
@@ -228,17 +238,17 @@ export async function activate(
         );
       },
     ),
-    // Push edited m1.* settings to every running server live (the middle config
-    // layer beneath a workspace m1-tools.toml). Each client is fed the settings
-    // read at its own project root so per-folder overrides in a multi-root
-    // workspace reach the matching server.
+    // A folder edit should reach only the servers it affects. Keep session
+    // overrides for fields the user did not edit.
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (affectsM1Settings(e)) {
-        for (const managed of clients.values()) {
-          const folder = managed.root
-            ? vscode.Uri.file(managed.root)
-            : undefined;
-          pushSettingsToClients([managed], buildSettings(folder));
+      if (e.affectsConfiguration("m1.eval")) {
+        updateSimulationOverrides(e);
+        refreshSimulation();
+      }
+      for (const managed of clients.values()) {
+        const folder = managed.root ? vscode.Uri.file(managed.root) : undefined;
+        if (affectsM1Settings(e, folder)) {
+          syncClientSettings(managed);
         }
       }
       // m1.trace.server is bridged to the client's own trace level (the client
@@ -306,21 +316,15 @@ async function showDiagnosticInfo(
 }
 
 /**
- * Collect the user's explicitly-set `m1.*` settings into the snake_case shape the
- * server's config layer expects (`{ lint, format, diagnostics }`). Only values the
- * user actually set (workspace/global) are included — defaults are left out so the
- * server falls back to its own, and a workspace `m1-tools.toml` can override.
+ * Forward explicit tool settings so the server can apply its defaults and
+ * m1-tools.toml overrides. Simulation settings belong to the editor alone.
  *
  * `folder`, when given, scopes the read to that project root so a per-folder
  * override (`.vscode/settings.json` in a multi-root workspace, resource-scoped
  * settings) reaches that root's server rather than every server getting the
  * global blob (#folder-scope).
  */
-function buildSettings(folder?: vscode.Uri): {
-  lint: Record<string, unknown>;
-  format: Record<string, unknown>;
-  diagnostics: Record<string, unknown>;
-} {
+function buildSettings(folder?: vscode.Uri, numericTicks = false) {
   const cfg = vscode.workspace.getConfiguration("m1", folder ?? null);
   const explicit = (key: string): unknown => {
     const i = cfg.inspect(key);
@@ -359,7 +363,8 @@ function buildSettings(folder?: vscode.Uri): {
       settings[section][tomlKey] = v;
     }
   }
-  return settings;
+  const evaluation = simulationSettings(folder, numericTicks);
+  return evaluation ? { ...settings, eval: evaluation } : settings;
 }
 
 /**

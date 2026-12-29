@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { isDeepStrictEqual } from "util";
 import * as vscode from "vscode";
 import {
   CloseAction,
@@ -13,6 +14,7 @@ import {
   TransportKind,
 } from "vscode-languageclient/node";
 
+import { pushSettingsToClients } from "./settings-sync";
 import { PROJECT_MARKER, resolveBin, walkUpToProject } from "./utils";
 
 const SERVER_BIN = process.platform === "win32" ? "m1-lsp.exe" : "m1-lsp";
@@ -23,6 +25,8 @@ export interface ManagedClient {
   output: vscode.OutputChannel;
   /** The project root this client is rooted at, or undefined in project-less mode. */
   root: string | undefined;
+  /** Whether this server can include project-specific simulated values. */
+  evaluating: boolean;
   /**
    * The document selector this client was started with. Retained so tests (and
    * diagnostics) can verify a *scoped* client really is anchored to its root —
@@ -87,9 +91,15 @@ export const clients = new Map<string, ManagedClient>();
 // the crash handler does not mistake a deliberate shutdown for an unexpected exit.
 const suppressCrash = new Set<string>();
 
+type ClientSettings = Record<string, unknown> & { eval?: { enabled: boolean } };
+type SettingsFactory = (
+  folder?: vscode.Uri,
+  numericTicks?: boolean,
+) => ClientSettings;
+
 let output: vscode.LogOutputChannel;
 let currentServerPath: string | undefined;
-let buildSettings: (folder?: vscode.Uri) => Record<string, unknown>;
+let buildSettings: SettingsFactory;
 // Called whenever the set of live clients changes (start / stop / crash) so the
 // status bar can re-render. Kept as a callback (not a direct import of
 // status-bar) so lsp-client stays free of a circular import; extension.ts wires
@@ -104,12 +114,38 @@ let notifyClientsChanged: () => void = () => {};
  */
 export function initLspClient(
   sharedOutput: vscode.LogOutputChannel,
-  settingsFactory: (folder?: vscode.Uri) => Record<string, unknown>,
+  settingsFactory: SettingsFactory,
   onClientsChanged: () => void = () => {},
 ): void {
   output = sharedOutput;
   buildSettings = settingsFactory;
   notifyClientsChanged = onClientsChanged;
+}
+
+/** Older servers reject the entire eval block if given a numeric tick. */
+export function supportsNumericTicks(client: LanguageClient): boolean {
+  return (
+    client.initializeResult?.capabilities.experimental?.m1EvalTick === true
+  );
+}
+
+/** Use the nearest marker even if that project has no running server. */
+export function projectRootForFile(uri: vscode.Uri): string | undefined {
+  return uri.scheme === "file"
+    ? walkUpToProject(path.dirname(uri.fsPath))
+    : undefined;
+}
+
+/** Always send the full settings snapshot for just this project. */
+export function syncClientSettings(
+  managed: ManagedClient,
+  initialSettings?: ClientSettings,
+): void {
+  const folder = managed.root ? vscode.Uri.file(managed.root) : undefined;
+  const settings = buildSettings(folder, supportsNumericTicks(managed.client));
+  if (initialSettings && isDeepStrictEqual(initialSettings, settings)) return;
+  managed.evaluating = settings.eval?.enabled === true;
+  pushSettingsToClients([managed], settings);
 }
 
 /**
@@ -293,9 +329,21 @@ async function startClient(
     ),
   );
 
+  // Until initialize returns, only use settings understood by older servers.
+  const initialSettings = buildSettings(rootUri);
+  // Single-client selectors also match unrelated files, and a parent glob
+  // matches nested projects. Never show this project's trace in either.
+  const canInspect = (doc: vscode.TextDocument) =>
+    !managed.evaluating || projectRootForFile(doc.uri) === root;
   const clientOptions: LanguageClientOptions = {
     documentSelector,
     outputChannel: chan,
+    middleware: {
+      provideHover: (doc, position, token, next) =>
+        canInspect(doc) ? next(doc, position, token) : undefined,
+      provideInlayHints: (doc, range, token, next) =>
+        canInspect(doc) ? next(doc, range, token) : undefined,
+    },
     // The stopped-state handler owns crash recovery and its notification.
     errorHandler: {
       error: (_error, _message, count) => ({
@@ -310,11 +358,9 @@ async function startClient(
     synchronize: {
       fileEvents,
     },
-    // The user's m1.* settings (the editor config layer), read at *this
-    // client's own root* so per-folder overrides in a multi-root workspace
-    // reach the right server; a workspace m1-tools.toml, which the server
-    // discovers itself, overrides these.
-    initializationOptions: { settings: buildSettings(rootUri) },
+    // Each root gets its own editor settings. The server applies m1-tools.toml
+    // overrides to lint, format and diagnostics. Eval stays local to the editor.
+    initializationOptions: { settings: initialSettings },
   };
 
   const client = new LanguageClient(
@@ -323,13 +369,15 @@ async function startClient(
     serverOptions,
     clientOptions,
   );
-  clients.set(key, {
+  const managed: ManagedClient = {
     client,
     output: chan,
     root,
+    evaluating: initialSettings.eval?.enabled === true,
     documentSelector,
     watchers: fileEvents,
-  });
+  };
+  clients.set(key, managed);
 
   // Detect an unexpected server exit (a crash) and offer to restart just this one.
   client.onDidChangeState((event) => {
@@ -375,6 +423,7 @@ async function startClient(
   try {
     suppressCrash.delete(key);
     await client.start();
+    syncClientSettings(managed, initialSettings);
     chan.appendLine("m1-lsp started.");
     void applyTrace(client);
     notifyClientsChanged();
