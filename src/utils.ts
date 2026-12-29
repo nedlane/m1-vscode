@@ -5,6 +5,8 @@ import * as vscode from "vscode";
 
 /** The filename that marks the root of an M1 project. */
 export const PROJECT_MARKER = "Project.m1prj";
+export const PROJECT_GLOB = "**/[Pp][Rr][Oo][Jj][Ee][Cc][Tt].[Mm]1[Pp][Rr][Jj]";
+export const SCRIPT_GLOB = "*.[Mm]1[Ss][Cc][Rr]";
 
 function regularFile(filename: string) {
   try {
@@ -85,7 +87,7 @@ export async function findProjectDir(
 
   // Nested project: search the workspace for a Project.m1prj below the open folder.
   const found = await vscode.workspace.findFiles(
-    `**/${PROJECT_MARKER}`,
+    PROJECT_GLOB,
     "**/node_modules/**",
     1,
   );

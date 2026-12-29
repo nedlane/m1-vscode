@@ -22,7 +22,7 @@ export async function showSecurityMatrix(
     return;
   }
   // Columns are the project's declared security groups (built-ins as fallback).
-  const LEVELS = await securityLevels(context);
+  const LEVELS = await securityLevels(context, result.projectFile);
   const secured = result.components.filter((c) => c.security);
   const panel = vscode.window.createWebviewPanel(
     "m1SecurityMatrix",

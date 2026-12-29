@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "features/**"]
 
 # Least-privilege default: every job only reads the repo (and downloads public
 # release assets). Jobs opt into more only if they need it.
@@ -56,6 +56,9 @@ jobs:
 
       - name: Test simulation controls
         run: node test/simulation.mjs
+
+      - name: Test trace navigation
+        run: node test/trace-debugger.mjs
 
       - name: Bundle
         run: npm run build

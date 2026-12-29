@@ -10,7 +10,7 @@ import {
 } from "./lsp-client";
 
 type Tick = "first" | "last" | number;
-type Project = ManagedClient & { root: string };
+export type Project = ManagedClient & { root: string };
 interface SimulationState {
   enabled: boolean;
   scenario?: string;
@@ -113,7 +113,7 @@ function activeProject(
   return projects().find((project) => project.root === root);
 }
 
-async function pickProject(
+export async function pickProject(
   origin = scriptOrigin(),
 ): Promise<Project | undefined> {
   const active = activeProject(origin);
@@ -143,7 +143,7 @@ async function pickProject(
   return picked?.project;
 }
 
-async function chooseSource(
+export async function chooseSource(
   root: string,
   uri?: vscode.Uri,
 ): Promise<Overrides["source"]> {

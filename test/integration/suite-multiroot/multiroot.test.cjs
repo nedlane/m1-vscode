@@ -130,4 +130,25 @@ suite("m1-vscode multi-root workspace", () => {
       );
     }
   });
+
+  test("an open script outside the workspace uses its own project", async function () {
+    this.timeout(60000);
+    const root = path.resolve(__dirname, "../fixtures/proj");
+    const doc = await vscode.workspace.openTextDocument(
+      path.join(root, "Caller.m1scr"),
+    );
+    assert.strictEqual(vscode.workspace.getWorkspaceFolder(doc.uri), undefined);
+    await vscode.window.showTextDocument(doc);
+    const targets = await retry(async () => {
+      const locations = await vscode.commands.executeCommand(
+        "vscode.executeDefinitionProvider",
+        doc.uri,
+        new vscode.Position(1, 0),
+      );
+      return locations?.length
+        ? locations.map((l) => (l.targetUri || l.uri).fsPath)
+        : undefined;
+    });
+    assert.deepStrictEqual(targets, [path.join(root, "Do Thing.m1scr")]);
+  });
 });

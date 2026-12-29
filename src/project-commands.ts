@@ -5,8 +5,12 @@ import { promisify } from "util";
 import * as vscode from "vscode";
 import { FileChangeType } from "vscode-languageclient/node";
 
-import { clients } from "./lsp-client";
-import { findProjectDir, PROJECT_MARKER, resolveBin } from "./utils";
+import {
+  clients,
+  discoverProjectRoots,
+  projectRootForFile,
+} from "./lsp-client";
+import { projectFileIn, resolveBin } from "./utils";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +41,7 @@ export function initProjectCommands(
  * Resolve the `m1-project` binary: the `m1.project.path` setting, then a bundled
  * copy under the extension's `server/` dir, then `m1-project` on PATH.
  */
-function resolveProjectBin(
+export function resolveProjectBin(
   context: vscode.ExtensionContext,
 ): string | undefined {
   return resolveBin(context, "project.path", PROJECT_BIN, (line) =>
@@ -45,13 +49,15 @@ function resolveProjectBin(
   );
 }
 
-/** The `Project.m1prj` path for the active editor's project, or the first server's root. */
-async function activeProjectFile(): Promise<string | undefined> {
+/** Never infer a mutation target from workspace order or another open editor. */
+export async function activeProjectFile(): Promise<string | undefined> {
   const active = vscode.window.activeTextEditor?.document.uri;
-  const root =
-    (active ? (await findProjectDir(active))?.fsPath : undefined) ??
-    [...clients.values()].find((c) => c.root)?.root;
-  return root ? path.join(root, PROJECT_MARKER) : undefined;
+  if (active) {
+    const root = projectRootForFile(active);
+    return root ? projectFileIn(root) : undefined;
+  }
+  const roots = await discoverProjectRoots();
+  return roots.length === 1 ? projectFileIn(roots[0]) : undefined;
 }
 
 /** Run an m1-project subcommand against `projectFile`; resolves on success. */
@@ -73,12 +79,14 @@ async function runProjectFull(
       "m1-project binary not found. Set 'm1.project.path', bundle it under server/, or put 'm1-project' on PATH.",
     );
   }
-  const { stdout, stderr } = await execFileAsync(bin, args);
+  const { stdout, stderr } = await execFileAsync(bin, args, {
+    maxBuffer: Infinity,
+  });
   return { stdout, stderr };
 }
 
 /**
- * Tell the language server(s) that an edited `Project.m1prj` changed, so each
+ * Tell the owning language server that `Project.m1prj` changed, so it
  * reloads its project from disk — without the heavyweight stop+restart cycle.
  * m1-lsp reloads its project on a `workspace/didChangeWatchedFiles` Changed
  * event for the .m1prj (the Neovim client already relies on this). A full
@@ -86,7 +94,9 @@ async function runProjectFull(
  */
 function reloadProjectClients(projectFile: string): void {
   const uri = vscode.Uri.file(projectFile).toString();
-  for (const { client } of clients.values()) {
+  for (const { client, root } of clients.values()) {
+    if (!root || path.relative(root, path.dirname(projectFile)) !== "")
+      continue;
     void client.sendNotification("workspace/didChangeWatchedFiles", {
       changes: [{ uri, type: FileChangeType.Changed }],
     });
@@ -179,7 +189,7 @@ function createTypedComponent(
       return undefined;
     }
     const security = await vscode.window.showQuickPick(
-      ["(none)", ...(await securityLevels(context))],
+      ["(none)", ...(await securityLevels(context, projectFile))],
       { title: "Security level (optional)" },
     );
     if (security === undefined) {
@@ -224,9 +234,9 @@ const DEFAULT_SECURITY = [
  */
 export async function securityLevels(
   context: vscode.ExtensionContext,
+  projectFile: string,
 ): Promise<string[]> {
   try {
-    const projectFile = await activeProjectFile();
     if (projectFile) {
       const out = await runProject(context, [
         "list-security",
@@ -262,7 +272,7 @@ export function setChannelSecurity(
       return undefined;
     }
     const security = await vscode.window.showQuickPick(
-      await securityLevels(context),
+      await securityLevels(context, projectFile),
       { title: "Security level" },
     );
     if (!security) {
@@ -1103,7 +1113,7 @@ export function createTable(
       }
     }
     const security = await vscode.window.showQuickPick(
-      ["(none)", ...(await securityLevels(context))],
+      ["(none)", ...(await securityLevels(context, projectFile))],
       { title: "Security level (optional)" },
     );
     if (security === undefined) {

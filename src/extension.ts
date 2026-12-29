@@ -43,6 +43,8 @@ import {
   setValidation,
   validateProject,
 } from "./project-commands";
+import { registerDebugger } from "./debugger";
+import { registerComparison } from "./compare";
 import { registerProjectTree } from "./project-tree";
 import { showSecurityMatrix } from "./security-matrix";
 import {
@@ -102,34 +104,43 @@ export async function activate(
   context.subscriptions.push(output);
 
   const refreshSimulation = registerSimulation(context);
+  const updateDocuments = (doc: vscode.TextDocument) => {
+    if (doc.languageId === "m1scr") void syncClients(context, "documents");
+  };
   initLspClient(output, buildSettings, () => {
     refreshStatusBar();
     refreshSimulation();
   });
   initProjectCommands(output, context);
+  registerComparison(context);
+  registerDebugger(context);
 
   // #73 / #75 / #77: status bar, task provider, project explorer — registered
   // once on activation so they are present immediately without requiring the
   // user to run "Restart Language Server" first.
   registerStatusBar(context);
   registerTaskProvider(context, (line) => output.appendLine(line));
-  registerProjectTree(context, {
-    setType: setChannelType,
-    setUnit: setChannelUnit,
-    setSecurity: setChannelSecurity,
-    createGroup,
-    createConstant,
-    createTable,
-    deleteComponent,
-    renameComponent,
-    setValidation,
-    setQuantity,
-    setFormat,
-    setDps,
-    setDisplayRange,
-    addTag,
-    removeTag,
-  });
+  registerProjectTree(
+    context,
+    {
+      setType: setChannelType,
+      setUnit: setChannelUnit,
+      setSecurity: setChannelSecurity,
+      createGroup,
+      createConstant,
+      createTable,
+      deleteComponent,
+      renameComponent,
+      setValidation,
+      setQuantity,
+      setFormat,
+      setDps,
+      setDisplayRange,
+      addTag,
+      removeTag,
+    },
+    () => void syncClients(context),
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("m1.showOutput", () => output.show()),
@@ -257,6 +268,8 @@ export async function activate(
         applyTraceToAll();
       }
     }),
+    vscode.workspace.onDidOpenTextDocument(updateDocuments),
+    vscode.workspace.onDidCloseTextDocument(updateDocuments),
     // Add/remove servers as project folders enter or leave the workspace.
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void syncClients(context);
