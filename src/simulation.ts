@@ -97,21 +97,28 @@ function projects(): Project[] {
   return [...clients.values()].filter((c): c is Project => !!c.root);
 }
 
-function activeProject(): Project | undefined {
-  const uri = vscode.window.activeTextEditor?.document.uri;
+function scriptOrigin(arg?: unknown): vscode.Uri | undefined {
+  if (arg instanceof vscode.Uri && /\.m1scr$/i.test(arg.fsPath)) return arg;
+  const doc = vscode.window.activeTextEditor?.document;
+  if (doc && (doc.languageId === "m1scr" || /\.m1scr$/i.test(doc.uri.fsPath))) {
+    return doc.uri;
+  }
+}
+
+function activeProject(
+  uri = vscode.window.activeTextEditor?.document.uri,
+): Project | undefined {
   if (!uri) return undefined;
   const root = projectRootForFile(uri);
   return projects().find((project) => project.root === root);
 }
 
-export async function pickProject(): Promise<Project | undefined> {
-  const active = activeProject();
+export async function pickProject(
+  origin = scriptOrigin(),
+): Promise<Project | undefined> {
+  const active = activeProject(origin);
   if (active) return active;
-  const doc = vscode.window.activeTextEditor?.document;
-  if (
-    doc?.languageId === "m1scr" ||
-    doc?.uri.fsPath.toLowerCase().endsWith(".m1scr")
-  ) {
+  if (origin) {
     void vscode.window.showWarningMessage(
       "No M1 server is running for this script. Open its project folder or run M1: Restart Language Server.",
     );
@@ -314,7 +321,8 @@ export function registerSimulation(
   }
 
   async function run(action?: Action, arg?: unknown) {
-    const project = await pickProject();
+    const origin = scriptOrigin(arg);
+    const project = await pickProject(origin);
     if (!project) return;
     const { root, client } = project;
     const state = readSimulation(root);
@@ -360,8 +368,13 @@ export function registerSimulation(
         change = { tick };
       }
     }
-    // A picker can outlive a server restart or a removed workspace folder.
-    if (!projects().includes(project)) return;
+    // A nested project can claim the original script while a picker is open,
+    // even if its parent server is still running and focus has moved.
+    if (
+      !projects().includes(project) ||
+      (origin && projectRootForFile(origin) !== root)
+    )
+      return;
     sessions.set(root, { ...sessions.get(root), ...change });
     syncClientSettings(project);
     refresh();
