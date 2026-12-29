@@ -54,6 +54,9 @@ jobs:
       - name: Grammar tokenization tests
         run: npm run test:grammar
 
+      - name: Test simulation controls
+        run: node test/simulation.mjs
+
       - name: Bundle
         run: npm run build
 

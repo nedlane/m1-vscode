@@ -6,6 +6,32 @@ import * as vscode from "vscode";
 /** The filename that marks the root of an M1 project. */
 export const PROJECT_MARKER = "Project.m1prj";
 
+function regularFile(filename: string) {
+  try {
+    return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Keep the spelling on disk for server requests and Git paths. */
+export function projectFileIn(dir: string): string | undefined {
+  try {
+    const names = fs
+      .readdirSync(dir)
+      .filter(
+        (name) =>
+          /^project\.m1prj$/i.test(name) && regularFile(path.join(dir, name)),
+      );
+    const name = names.includes(PROJECT_MARKER)
+      ? PROJECT_MARKER
+      : names.sort()[0];
+    return name && path.join(dir, name);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Walk up from `startDir` looking for a directory that contains `Project.m1prj`,
  * matching m1-lsp's own ancestor-only project discovery. Returns the directory
@@ -15,7 +41,10 @@ export const PROJECT_MARKER = "Project.m1prj";
 export function walkUpToProject(startDir: string): string | undefined {
   let dir = startDir;
   for (;;) {
-    if (fs.existsSync(path.join(dir, PROJECT_MARKER))) {
+    // Most projects use the canonical spelling. Avoid a directory listing
+    // on the language client's per-document request path when it exists.
+    const canonical = path.join(dir, PROJECT_MARKER);
+    if (regularFile(canonical) || projectFileIn(dir)) {
       return dir;
     }
     const parent = path.dirname(dir);
